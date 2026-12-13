@@ -65,6 +65,14 @@ package.json
 <files>
 This section contains the contents of the repository's files.
 
+<file path="public/js/network.js">
+
+</file>
+
+<file path="public/js/renderer.js">
+
+</file>
+
 <file path="server/arenas.js">
 export const ARENA_TEMPLATES = {
     classique: [
@@ -83,12 +91,32 @@ export const ARENA_TEMPLATES = {
 };
 </file>
 
-<file path="public/js/network.js">
-
-</file>
-
-<file path="public/js/renderer.js">
-
+<file path="package.json">
+{
+  "name": "battle",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lolmile207/battle.git"
+  },
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/lolmile207/battle/issues"
+  },
+  "homepage": "https://github.com/lolmile207/battle#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4"
+  }
+}
 </file>
 
 <file path="server/Game.js">
@@ -493,32 +521,10 @@ export class Game {
 }
 </file>
 
-<file path="package.json">
-{
-  "name": "battle",
-  "version": "1.0.0",
-  "description": "",
-  "main": "server.js",
-  "type": "module",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/lolmile207/battle.git"
-  },
-  "author": "",
-  "license": "ISC",
-  "bugs": {
-    "url": "https://github.com/lolmile207/battle/issues"
-  },
-  "homepage": "https://github.com/lolmile207/battle#readme",
-  "dependencies": {
-    "express": "^5.3.0",
-    "socket.io": "^4.8.4"
-  }
-}
+<file path=".gitignore">
+node_modules
+*/.env
+.env
 </file>
 
 <file path="public/js/main.js">
@@ -1238,12 +1244,6 @@ export class LobbyManager {
         };
     }
 }
-</file>
-
-<file path=".gitignore">
-node_modules
-*/.env
-.env
 </file>
 
 <file path="brouillon.txt">

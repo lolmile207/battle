@@ -6,6 +6,7 @@ const lobby = new LobbyManager();
 
 import { Game } from './Game.js';
 const games = new Map(); // groupId -> instance de Game
+const thinkSessions = new Map(); // sessionId -> bac à sable privé du joueur
 
 const app = express();
 app.use(express.static('public'));
@@ -45,6 +46,7 @@ io.on('connection', (socket) => {
 
     // 1b. Déconnexion volontaire (Log off)
     socket.on('logout', () => {
+        thinkSessions.delete(sessionId);
         const player = lobby.players.get(sessionId);
         const oldGroupId = player?.groupId;
         const res = lobby.logoutPlayer(sessionId);
@@ -58,6 +60,7 @@ io.on('connection', (socket) => {
 
     // 2. Créer un groupe
     socket.on('create_group', () => {
+        thinkSessions.delete(sessionId);
         const group = lobby.createGroup(sessionId);
         if (!group) return;
 
@@ -80,6 +83,7 @@ io.on('connection', (socket) => {
 
     // 4. Accepter une invitation
     socket.on('accept_invite', (groupId) => {
+        thinkSessions.delete(sessionId);
         const group = lobby.joinGroup(sessionId, groupId);
         if (!group) return;
 
@@ -90,6 +94,7 @@ io.on('connection', (socket) => {
 
     // 5. Quitter le groupe
     socket.on('leave_group', () => {
+        thinkSessions.delete(sessionId);
         const player = lobby.players.get(sessionId);
         const oldGroupId = player?.groupId;
         const res = lobby.leaveGroup(sessionId);
@@ -134,8 +139,82 @@ io.on('connection', (socket) => {
         io.to(player.groupId).emit('game_updated', game.getState());
     });
 
-    // 8. Fermeture / Refresh d'onglet
+    // 8. Think : une copie serveur privée, sans mutation de la vraie partie.
+    socket.on('think_start', () => {
+        const player = lobby.players.get(sessionId);
+        const game = player?.groupId ? games.get(player.groupId) : null;
+        if (!player || !game) return socket.emit('think_error', 'Aucune partie active à analyser.');
+
+        const initialGame = game.clone();
+        thinkSessions.set(sessionId, {
+            groupId: player.groupId,
+            initialGame,
+            game: initialGame.clone(),
+            history: [],
+            redoHistory: []
+        });
+        socket.emit('think_updated', initialGame.getState());
+    });
+
+    socket.on('think_action', (action) => {
+        const player = lobby.players.get(sessionId);
+        const sandbox = thinkSessions.get(sessionId);
+        if (!player || !sandbox || player.groupId !== sandbox.groupId) {
+            return socket.emit('think_error', 'Bac à sable indisponible. Rouvre le mode Think.');
+        }
+        if (!action || typeof action !== 'object') {
+            return socket.emit('think_error', 'Action invalide.');
+        }
+
+        const activePlayer = sandbox.game.getCurrentPlayer();
+        if (!activePlayer) return socket.emit('think_error', 'Aucun joueur actif dans cette variante.');
+
+        const beforeAction = sandbox.game.clone();
+        const result = sandbox.game.handleAction(activePlayer.id, action);
+        if (result.error) return socket.emit('think_error', result.error);
+
+        sandbox.history.push(beforeAction);
+        sandbox.redoHistory = [];
+        if (sandbox.history.length > 200) sandbox.history.shift();
+        socket.emit('think_updated', sandbox.game.getState());
+    });
+
+    socket.on('think_undo', () => {
+        const sandbox = thinkSessions.get(sessionId);
+        if (!sandbox) return socket.emit('think_error', 'Aucun bac à sable ouvert.');
+        const previousState = sandbox.history.pop();
+        if (!previousState) return socket.emit('think_error', 'Aucun coup à annuler.');
+        sandbox.redoHistory.push(sandbox.game.clone());
+        sandbox.game = previousState;
+        socket.emit('think_updated', sandbox.game.getState());
+    });
+
+    socket.on('think_redo', () => {
+        const sandbox = thinkSessions.get(sessionId);
+        if (!sandbox) return socket.emit('think_error', 'Aucun bac à sable ouvert.');
+        const nextState = sandbox.redoHistory.pop();
+        if (!nextState) return socket.emit('think_error', 'Aucun coup à rétablir.');
+        sandbox.history.push(sandbox.game.clone());
+        sandbox.game = nextState;
+        socket.emit('think_updated', sandbox.game.getState());
+    });
+
+    socket.on('think_reset', () => {
+        const sandbox = thinkSessions.get(sessionId);
+        if (!sandbox) return socket.emit('think_error', 'Aucun bac à sable ouvert.');
+        sandbox.game = sandbox.initialGame.clone();
+        sandbox.history = [];
+        sandbox.redoHistory = [];
+        socket.emit('think_updated', sandbox.game.getState());
+    });
+
+    socket.on('think_close', () => {
+        thinkSessions.delete(sessionId);
+    });
+
+    // 9. Fermeture / Refresh d'onglet
     socket.on('disconnect', () => {
+        thinkSessions.delete(sessionId);
         lobby.setOffline(sessionId, socket.id);
         io.emit('players_updated', lobby.getAllPlayers());
     });
@@ -145,5 +224,5 @@ io.on('connection', (socket) => {
 const PORT = process.env.PORT || 3000;
 
 httpServer.listen(PORT, () => {
-    console.log("server démarré sur http://localhost:${PORT}");
+    console.log(`server démarré sur http://localhost:${PORT}`);
 });

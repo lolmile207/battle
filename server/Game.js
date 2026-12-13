@@ -1,4 +1,10 @@
 import { ARENA_TEMPLATES } from './arenas.js';
+import { computeReachableCells, getDoorHitbox as getDoorCollisionBox, PLAYER_SHOOT_HITBOX_SIZE } from '../public/js/collision.js';
+
+const REACH_CHECKED_ACTIONS = new Set([
+    'PLACE_CUSHION', 'MOVE', 'PLACE_DOOR', 'TOGGLE_DOOR',
+    'BREAK_DOOR', 'BREAK_CUSHION', 'PLACE_TNT'
+]);
 
 export class Game {
     constructor(groupId, members, templateName = 'classique') {
@@ -49,7 +55,8 @@ export class Game {
                 inventory: {
                     cushions: 2,
                     doors: 1,
-                    arrows: 2
+                    arrows: 2,
+                    tnt: 1
                 }
             };
         });
@@ -72,34 +79,25 @@ export class Game {
         return this.players.find(p => p.hp > 0 && p.x === x && p.y === y);
     }
 
-    // Distance euclidienne entre le centre du joueur (px+0.5, py+0.5) et le point le plus proche de la case cible [tx..tx+1, ty..ty+1]
-    isWithinReach(px, py, tx, ty, reach = 3) {
-        if (tx < 0 || tx >= this.width || ty < 0 || ty >= this.height) return false;
-        const cx = px + 0.5;
-        const cy = py + 0.5;
-        const closestX = Math.max(tx, Math.min(cx, tx + 1));
-        const closestY = Math.max(ty, Math.min(cy, ty + 1));
-        const dist = Math.hypot(cx - closestX, cy - closestY);
-        return dist <= reach;
+    getReachabilityMap(player, reach = 3) {
+        return computeReachableCells({
+            grid: this.grid,
+            players: this.players,
+            originX: player.x,
+            originY: player.y,
+            ignorePlayerId: player.id,
+            reach
+        });
     }
 
-    // Retourne le rectangle de collision [xMin, yMin, xMax, yMax] d'une porte selon son bord actif
-    getDoorHitbox(x, y, door) {
-        const t = 2/16; // Épaisseur de la porte (20% d'une case)
-        // Quel bord de la case est actuellement occupé par le battant ?
-        const activeSide = {
-            E: door.isOpen ? 'S' : 'E',
-            S: door.isOpen ? 'W' : 'S',
-            W: door.isOpen ? 'N' : 'W',
-            N: door.isOpen ? 'E' : 'N'
-        }[door.facing];
+    isCellReachable(player, x, y, reach = 3) {
+        if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
+        const map = this.getReachabilityMap(player, reach);
+        return Boolean(map[y]?.[x]);
+    }
 
-        switch (activeSide) {
-            case 'E': return { xMin: x + 1 - t, yMin: y, xMax: x + 1, yMax: y + 1 };
-            case 'S': return { xMin: x, yMin: y + 1 - t, xMax: x + 1, yMax: y + 1 };
-            case 'W': return { xMin: x, yMin: y, xMax: x + t, yMax: y + 1 };
-            case 'N': return { xMin: x, yMin: y, xMax: x + 1, yMax: y + t };
-        }
+    getDoorHitbox(x, y, door) {
+        return getDoorCollisionBox(x, y, door);
     }
 
     // Test d'intersection Rayon / Rectangle (Slab method)
@@ -128,9 +126,9 @@ export class Game {
         return tmax >= tmin && tmin >= 0 && tmin <= maxDist;
     }
 
-    // Calcule l'angle min et l'angle max de la hitbox cible (0.6x0.6 au centre de la case pour laisser passer les tirs rasants)
+    // Hitbox de joueur volontairement réduite (0.36 x 0.36).
     getTargetAngleRange(ox, oy, tx, ty) {
-        const margin = 0.2;
+        const margin = (1 - PLAYER_SHOOT_HITBOX_SIZE) / 2;
         const corners = [
             { x: tx + margin, y: ty + margin },
             { x: tx + 1 - margin, y: ty + margin },
@@ -160,7 +158,9 @@ export class Game {
     hasLineOfSight(px, py, tx, ty) {
         const ox = px + 0.5;
         const oy = py + 0.5;
-        const targetBox = { xMin: tx + 0.2, yMin: ty + 0.2, xMax: tx + 0.8, yMax: ty + 0.8 };
+        if (!Number.isInteger(tx) || !Number.isInteger(ty) || !this.grid[ty]?.[tx]) return false;
+        const margin = (1 - PLAYER_SHOOT_HITBOX_SIZE) / 2;
+        const targetBox = { xMin: tx + margin, yMin: ty + margin, xMax: tx + 1 - margin, yMax: ty + 1 - margin };
         const { minAngle, maxAngle } = this.getTargetAngleRange(ox, oy, tx, ty);
 
         // On collecte tous les obstacles (murs, portes, autres joueurs)
@@ -174,7 +174,8 @@ export class Game {
                 } else if (cell.type === 'door') {
                     obstacles.push(this.getDoorHitbox(x, y, cell));
                 } else if (this.getPlayerAt(x, y)) {
-                    obstacles.push({ xMin: x + 0.2, yMin: y + 0.2, xMax: x + 0.8, yMax: y + 0.8 });
+                    const halfSize = PLAYER_SHOOT_HITBOX_SIZE / 2;
+                    obstacles.push({ xMin: x + 0.5 - halfSize, yMin: y + 0.5 - halfSize, xMax: x + 0.5 + halfSize, yMax: y + 0.5 + halfSize });
                 }
             }
         }
@@ -215,10 +216,15 @@ export class Game {
         const { type, x, y } = action;
         const targetCell = (x !== undefined && y !== undefined) ? this.grid[y]?.[x] : null;
 
+        // Toute action ciblant une case passe par la même validation de portée
+        // et de collision. Le tir reste hors de portée 3, mais conserve sa ligne de vue.
+        if (REACH_CHECKED_ACTIONS.has(type) && !this.isCellReachable(player, x, y)) {
+            return { error: 'Case hors de portée ou masquée par un obstacle.' };
+        }
+
         switch (type) {
             case 'PLACE_CUSHION':
                 if (player.inventory.cushions <= 0) return { error: 'Aucun coussin en stock.' };
-                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
                 if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
                 
                 targetCell.type = 'cushion';
@@ -228,7 +234,6 @@ export class Game {
                 break;
 
             case 'MOVE':
-                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
                 if (!targetCell || targetCell.type !== 'cushion') return { error: 'Tu ne peux te déplacer que sur un coussin.' };
                 if (this.getPlayerAt(x, y)) return { error: 'Case occupée.' };
 
@@ -239,7 +244,6 @@ export class Game {
 
             case 'PLACE_DOOR': {
                 if (player.inventory.doors <= 0) return { error: 'Aucune porte en stock.' };
-                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
                 if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
 
                 // Orientation N/S/E/W selon la position relative au joueur
@@ -260,8 +264,16 @@ export class Game {
                 break;
             }
 
+            case 'PLACE_TNT':
+                if ((player.inventory.tnt ?? 0) <= 0) return { error: 'Aucune TNT en stock.' };
+                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide pour la TNT.' };
+                targetCell.type = 'tnt';
+                targetCell.ownerId = player.id;
+                player.inventory.tnt--;
+                this.log(`${player.pseudo} pose une TNT en (${x},${y}).`);
+                break;
+
             case 'TOGGLE_DOOR':
-                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
                 if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
 
                 targetCell.isOpen = !targetCell.isOpen;
@@ -269,7 +281,6 @@ export class Game {
                 break;
 
             case 'BREAK_DOOR':
-                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
                 if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
 
                 targetCell.type = 'empty';
@@ -285,6 +296,11 @@ export class Game {
                 if (!this.hasLineOfSight(player.x, player.y, x, y)) return { error: 'Ligne de vue bloquée !' };
 
                 player.inventory.arrows--;
+                if (targetCell?.type === 'tnt') {
+                    this.detonateTnt(x, y, player);
+                    break;
+                }
+
                 const victim = this.getPlayerAt(x, y);
                 if (victim) {
                     victim.hp--;
@@ -295,7 +311,6 @@ export class Game {
                 break;
 
             case 'BREAK_CUSHION':
-                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
                 if (!targetCell || targetCell.type !== 'cushion') return { error: "Ce n'est pas un coussin." };
                 if (this.getPlayerAt(x, y)) return { error: 'Impossible de casser un coussin occupé.' };
 
@@ -333,6 +348,70 @@ export class Game {
         return { success: true };
     }
 
+    detonateTnt(x, y, triggerPlayer) {
+        const radius = 1;
+        const queue = [{ x, y }];
+        const queued = new Set([`${x},${y}`]);
+        const affectedPlayers = new Set();
+        let destroyedObjects = 0;
+
+        // Chaque TNT déclenchée ajoute sa propre explosion à la file.
+        // Le Set évite toute double détonation, même si plusieurs explosions
+        // se recouvrent ou si les TNT forment une boucle.
+        for (let index = 0; index < queue.length; index++) {
+            const center = queue[index];
+            const centerCell = this.grid[center.y]?.[center.x];
+            if (centerCell?.type === 'tnt') {
+                this.grid[center.y][center.x] = { type: 'empty' };
+                destroyedObjects++;
+            }
+
+            for (let cy = Math.max(0, center.y - 1); cy <= Math.min(this.height - 1, center.y + 1); cy++) {
+                for (let cx = Math.max(0, center.x - 1); cx <= Math.min(this.width - 1, center.x + 1); cx++) {
+                    if (Math.hypot(cx - center.x, cy - center.y) > radius + 1e-9) continue;
+
+                    const cell = this.grid[cy][cx];
+                    if (cell.type === 'tnt') {
+                        const key = `${cx},${cy}`;
+                        if (!queued.has(key)) {
+                            queued.add(key);
+                            queue.push({ x: cx, y: cy });
+                        }
+                        this.grid[cy][cx] = { type: 'empty' };
+                        destroyedObjects++;
+                    } else if (cell.type === 'door' || cell.type === 'cushion') {
+                        this.grid[cy][cx] = { type: 'empty' };
+                        destroyedObjects++;
+                    }
+                }
+            }
+
+            for (const victim of this.players) {
+                if (victim.hp > 0 && Math.hypot(victim.x - center.x, victim.y - center.y) <= radius + 1e-9) {
+                    affectedPlayers.add(victim);
+                }
+            }
+        }
+
+        // Les zones de souffle d'une même chaîne sont traitées comme une seule
+        // déflagration : une cible ne subit donc pas plusieurs fois les 2 dégâts
+        // simplement parce que plusieurs TNT proches ont explosé.
+        const damagedPlayers = [];
+        for (const victim of affectedPlayers) {
+            victim.hp = Math.max(0, victim.hp - 2);
+            damagedPlayers.push(`${victim.pseudo} (-2 PV, reste ${victim.hp})`);
+        }
+
+        const damageLog = damagedPlayers.length
+            ? ` Joueurs touchés : ${damagedPlayers.join(', ')}.`
+            : ' Aucun joueur touché.';
+        this.log(`💥 TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${queue.length} TNT explosée(s), ${destroyedObjects} élément(s) détruit(s).${damageLog}`);
+    }
+
+    clone() {
+        return Object.assign(Object.create(Game.prototype), structuredClone(this));
+    }
+
     nextTurn() {
         const alivePlayers = this.players.filter(p => p.hp > 0);
         if (alivePlayers.length <= 1) return;
@@ -350,6 +429,11 @@ export class Game {
     checkWinCondition() {
         // 1. Victoire par élimination
         const alive = this.players.filter(p => p.hp > 0);
+        if (alive.length === 0) {
+            this.winner = { id: null, pseudo: 'ÉGALITÉ' };
+            this.log('🤝 ÉGALITÉ : tous les joueurs ont été éliminés.');
+            return;
+        }
         if (alive.length === 1) {
             this.winner = alive[0];
             this.log(`🏆 VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR ÉLIMINATION !`);
@@ -392,6 +476,7 @@ export class Game {
             grid: this.grid,
             players: this.players,
             currentTurnPlayerId: this.getCurrentPlayer()?.id,
+            turnNumber: this.turnNumber,
             winner: this.winner,
             logs: this.logs
         };
