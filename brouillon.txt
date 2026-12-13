@@ -1,0 +1,37 @@
+Le jeu :
+
+une arène carrée avec des éléments de décor
+
+les joueurs jouent chacun leur tour, et ont 3 actions par tour
+
+Ils peuvent consommer une action avec l'un de ces trois mouvements :
+    - placer un coussin
+    - se déplacer sur un coussin
+    - placer une porte
+    - intéragir avec une porte
+    - tirer une flèche
+    - casser un coussin
+    - casser une porte
+    - obtenir 1 porte supplémentaire
+    - obtenir deux coussins supplémentaires
+    - obtenir deux flèches supplémentaires
+
+Tout se fait avec une reach de 3 blocs, sauf le tir de flèche. Pas de régen, le but du jeu est de tuer l'adversaire
+
+La vue est en topdown
+
+c'est un projet "blague", pour ma classe
+
+Quand on lance le site, on rentre juste un pseudo. Pas de token d'id, le pseudo fait le taff. 
+On a une liste de joueurs connectés et on peut envoyer une invitation à un groupe pour lancer les parties (possibilité d'étendre à plus que 1v1)
+
+En gros le flow quand on rejoint le site
+
+
+
+mon idée :
+
+/
+    server.js //gère les actions du clients, fais les appels à la db via database.js
+    database.js //gère les interractions avec la db
+    database.db //on y stock juste les parties, les utilisateurs
