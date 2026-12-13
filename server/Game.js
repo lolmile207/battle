@@ -10,10 +10,11 @@ export class Game {
     constructor(groupId, members, templateName = 'classique') {
 
         this.groupId = groupId;
+        this.mapName = Object.hasOwn(ARENA_TEMPLATES, templateName) ? templateName : 'classique';
         this.logs = [];
         this.winner = null;
 
-        const template = ARENA_TEMPLATES[templateName] || ARENA_TEMPLATES.classique;
+        const template = ARENA_TEMPLATES[this.mapName];
         this.height = template.length;
         this.width = template[0].length;
         this.grid = [];
@@ -351,6 +352,7 @@ export class Game {
         return {
             width: this.width,
             height: this.height,
+            mapName: this.mapName,
             grid: this.grid,
             players: this.players,
             currentTurnPlayerId: this.getCurrentPlayer()?.id,

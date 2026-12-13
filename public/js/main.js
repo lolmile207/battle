@@ -37,7 +37,9 @@ inputPseudo.onkeypress = (event) => {
 };
 document.getElementById('btn-create-group').onclick = () => socket.emit('create_group');
 document.getElementById('btn-leave-group').onclick = () => socket.emit('leave_group');
-document.getElementById('btn-start-game').onclick = () => socket.emit('start_game');
+document.getElementById('btn-start-game').onclick = () => socket.emit('start_game', document.getElementById('map-select').value);
+document.getElementById('btn-rematch').onclick = () => socket.emit('start_game', gameState?.mapName || document.getElementById('map-select').value);
+document.getElementById('btn-return-lobby').onclick = () => socket.emit('return_to_lobby');
 document.getElementById('btn-accept-invite').onclick = () => {
     if (pendingInviteGroupId) {
         socket.emit('accept_invite', pendingInviteGroupId);
@@ -145,9 +147,7 @@ socket.on('session_restored', ({ player, group, gameState: restoredGame }) => {
             document.getElementById('in-group-view').classList.remove('hidden');
             document.getElementById('list-group-members').innerHTML = group.members
                 .map(member => `<li>${member.pseudo} ${member.id === group.hostId ? '[HÔTE]' : ''}</li>`).join('');
-            if (group.hostId === myPlayer.id && group.members.length >= 2) {
-                document.getElementById('btn-start-game').classList.remove('hidden');
-            }
+            updateHostGameControls(group);
         }
     }
 });
@@ -191,9 +191,15 @@ socket.on('group_updated', (group) => {
     document.getElementById('list-group-members').innerHTML = group.members
         .map(member => `<li>${member.pseudo} ${member.id === group.hostId ? '[HÔTE]' : ''}</li>`).join('');
 
-    const startButton = document.getElementById('btn-start-game');
-    startButton.classList.toggle('hidden', !(group.hostId === myPlayer?.id && group.members.length >= 2));
+    updateHostGameControls(group);
 });
+
+function updateHostGameControls(group) {
+    const controls = document.getElementById('host-game-controls');
+    const canStart = Boolean(group && group.hostId === myPlayer?.id && group.members.length >= 2);
+    controls.classList.toggle('hidden', !canStart);
+    controls.classList.toggle('flex', canStart);
+}
 
 socket.on('receive_invite', ({ groupId, fromPseudo }) => {
     pendingInviteGroupId = groupId;
@@ -203,9 +209,18 @@ socket.on('receive_invite', ({ groupId, fromPseudo }) => {
 
 socket.on('game_started', (state) => {
     closeThink();
+    document.getElementById('game-over-panel').classList.add('hidden');
     screenLobby.classList.add('hidden');
     screenGame.classList.remove('hidden');
     renderGame(state);
+});
+
+socket.on('game_returned_to_lobby', () => {
+    closeThink();
+    gameState = null;
+    document.getElementById('game-over-panel').classList.add('hidden');
+    screenGame.classList.add('hidden');
+    screenLobby.classList.remove('hidden');
 });
 
 socket.on('game_updated', (state) => {
@@ -360,6 +375,21 @@ function renderGame(state, { sandbox = false } = {}) {
         turnIndicator.textContent = `${prefix}${isMyTurn && !sandbox ? '>>> C\'EST TON TOUR <<<' : `TOUR DE : ${activePlayer?.pseudo ?? '—'}`}`;
     }
     actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/3`;
+
+    if (!sandbox) {
+        const gameOverPanel = document.getElementById('game-over-panel');
+        gameOverPanel.classList.toggle('hidden', !state.winner);
+        if (state.winner) {
+            document.getElementById('game-over-result').textContent = state.winner.id
+                ? `Victoire de ${state.winner.pseudo} !`
+                : 'Égalité !';
+            const canRematch = Boolean(myGroup && myGroup.hostId === myPlayer?.id);
+            document.getElementById('btn-rematch').classList.toggle('hidden', !canRematch);
+            document.getElementById('game-over-hint').textContent = canRematch
+                ? 'Tu es hôte : tu peux relancer une partie sur la même carte. Le groupe sera conservé. Le retour au menu principal concerne tout le groupe.'
+                : 'Le retour au menu principal termine la partie pour tout le groupe, qui reste constitué.';
+        }
+    }
 
     const enemySelect = sandbox ? document.getElementById('think-enemy-select') : null;
     let enemyPlayer = null;

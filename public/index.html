@@ -39,8 +39,16 @@
             </div>
             <div id="in-group-view" class="hidden space-y-3">
                 <ul id="list-group-members" class="list-disc pl-5"></ul>
-                <div class="flex gap-2 pt-2 border-t border-black">
-                    <button id="btn-start-game" class="hidden border border-black px-3 py-1 bg-black text-white hover:bg-gray-800">Lancer la partie</button>
+                <div id="host-game-controls" class="hidden items-center gap-2 pt-2 border-t border-black">
+                    <label for="map-select" class="text-xs">Carte :</label>
+                    <select id="map-select" class="border border-black px-2 py-1 bg-white">
+                        <option value="classique">Classique</option>
+                        <option value="couloirs">Les couloirs</option>
+                        <option value="forteresse">La forteresse</option>
+                    </select>
+                    <button id="btn-start-game" class="border border-black px-3 py-1 bg-black text-white hover:bg-gray-800">Lancer la partie</button>
+                </div>
+                <div class="pt-2 border-t border-black">
                     <button id="btn-leave-group" class="border border-black px-3 py-1 hover:bg-gray-200">Quitter</button>
                 </div>
             </div>
@@ -66,6 +74,18 @@
             <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
             <p class="text-xs text-gray-500 mt-1">Survole une TNT : rouge = zone d’explosion, contour épais = objets détruits/joueurs touchés. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
             <p id="arena-hover-info" class="text-xs font-bold min-h-4" aria-live="polite">Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.</p>
+
+            <div id="game-over-panel" class="hidden border-2 border-black bg-amber-50 p-4 space-y-3" role="status" aria-live="polite">
+                <div>
+                    <p class="font-bold text-base">PARTIE TERMINÉE</p>
+                    <p id="game-over-result" class="text-sm"></p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button id="btn-rematch" class="hidden border border-black bg-black text-white px-3 py-1 hover:bg-gray-800">Rejouer</button>
+                    <button id="btn-return-lobby" class="border border-black px-3 py-1 hover:bg-gray-200">Retour au menu principal</button>
+                </div>
+                <p id="game-over-hint" class="text-xs text-gray-600"></p>
+            </div>
 
             <!-- PANNEAU D'ACTIONS -->
             <div class="border border-black p-3 space-y-3">

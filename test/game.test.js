@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/Game.js';
+import { ARENA_TEMPLATES } from '../server/arenas.js';
 import { computeShootableCells, computeTntBlastEffect } from '../public/js/collision.js';
 
 function makeGame() {
@@ -214,4 +215,35 @@ test('le rayon TNT sqrt(2) inclut les diagonales, détruit leurs blocs et chaîn
     assert.equal(game.grid[4][3].type, 'empty');
     assert.equal(game.grid[6][5].type, 'empty');
     assert.equal(game.players[1].hp, 1);
+});
+
+
+test('les cartes disponibles sont valides et disposent de quatre points de départ', () => {
+    assert.deepEqual(Object.keys(ARENA_TEMPLATES), ['classique', 'couloirs', 'forteresse']);
+    for (const [mapName, template] of Object.entries(ARENA_TEMPLATES)) {
+        assert.equal(template.length, 11, `${mapName}: hauteur`);
+        assert.equal(template.every(row => row.length === 11), true, `${mapName}: largeur`);
+        assert.equal(template.join('').split('S').length - 1, 4, `${mapName}: quatre spawns`);
+        for (let y = 4; y <= 6; y++) {
+            for (let x = 4; x <= 6; x++) {
+                assert.notEqual(template[y][x], '#', `${mapName}: zone centrale jouable`);
+            }
+        }
+        const game = new Game('test', [
+            { id: 'p1', pseudo: 'Alpha' },
+            { id: 'p2', pseudo: 'Beta' }
+        ], mapName);
+        assert.equal(game.mapName, mapName);
+        assert.equal(game.width, 11);
+        assert.equal(game.height, 11);
+        assert.equal(game.players.length, 2);
+    }
+});
+
+test('une carte inconnue retombe sur la carte classique', () => {
+    const game = new Game('test', [
+        { id: 'p1', pseudo: 'Alpha' },
+        { id: 'p2', pseudo: 'Beta' }
+    ], 'carte-inconnue');
+    assert.equal(game.mapName, 'classique');
 });

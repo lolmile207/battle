@@ -5,6 +5,7 @@ import { LobbyManager } from './LobbyManager.js';
 const lobby = new LobbyManager();
 
 import { Game } from './Game.js';
+import { ARENA_TEMPLATES } from './arenas.js';
 const games = new Map(); // groupId -> instance de Game
 const thinkSessions = new Map(); // sessionId -> bac à sable privé du joueur
 
@@ -109,18 +110,38 @@ io.on('connection', (socket) => {
     });
 
     // 6. Lancer la partie
-    socket.on('start_game', () => {
+    socket.on('start_game', (requestedMapName = 'classique') => {
         const player = lobby.players.get(sessionId);
         if (!player || !player.groupId) return;
 
         const group = lobby.groups.get(player.groupId);
         if (!group || group.hostId !== sessionId) return;
 
+        const previousGame = games.get(group.id);
+        if (previousGame && !previousGame.winner) {
+            return socket.emit('game_error', 'Une partie est déjà en cours.');
+        }
+
         const groupData = lobby.getGroupData(group.id);
-        const game = new Game(group.id, groupData.members, 'classique');
+        const mapName = Object.hasOwn(ARENA_TEMPLATES, requestedMapName) ? requestedMapName : 'classique';
+        const game = new Game(group.id, groupData.members, mapName);
         games.set(group.id, game);
 
         io.to(group.id).emit('game_started', game.getState());
+    });
+
+    // Retour collectif au lobby après une partie terminée. Le groupe est conservé.
+    socket.on('return_to_lobby', () => {
+        const player = lobby.players.get(sessionId);
+        if (!player?.groupId) return;
+        const game = games.get(player.groupId);
+        if (!game?.winner) return socket.emit('game_error', 'La partie doit être terminée pour revenir au lobby.');
+
+        games.delete(player.groupId);
+        for (const memberId of lobby.groups.get(player.groupId)?.members ?? []) {
+            const member = lobby.players.get(memberId);
+            if (member?.socketId) io.to(member.socketId).emit('game_returned_to_lobby');
+        }
     });
 
     // 7. Action en jeu
