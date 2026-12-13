@@ -153,3 +153,204 @@ export function computeReachableCells({
 
     return reachable;
 }
+
+/**
+ * Teste de ligne de tir. Cette géométrie est partagée avec le serveur afin que
+ * l'aperçu au survol corresponde exactement à la validation d'un tir.
+ */
+export function hasLineOfSight({
+    grid,
+    players = [],
+    originX,
+    originY,
+    targetX,
+    targetY
+}) {
+    if (!Number.isInteger(originX) || !Number.isInteger(originY)
+        || !Number.isInteger(targetX) || !Number.isInteger(targetY)
+        || (originX === targetX && originY === targetY)
+        || !grid[targetY]?.[targetX]) {
+        return false;
+    }
+
+    const ox = originX + 0.5;
+    const oy = originY + 0.5;
+    const margin = (1 - PLAYER_SHOOT_HITBOX_SIZE) / 2;
+    const targetBox = {
+        xMin: targetX + margin,
+        yMin: targetY + margin,
+        xMax: targetX + 1 - margin,
+        yMax: targetY + 1 - margin
+    };
+
+    const centerAngle = Math.atan2((targetY + 0.5) - oy, (targetX + 0.5) - ox);
+    const corners = [
+        { x: targetX + margin, y: targetY + margin },
+        { x: targetX + 1 - margin, y: targetY + margin },
+        { x: targetX + margin, y: targetY + 1 - margin },
+        { x: targetX + 1 - margin, y: targetY + 1 - margin }
+    ];
+    let minOffset = Infinity;
+    let maxOffset = -Infinity;
+
+    for (const corner of corners) {
+        let diff = Math.atan2(corner.y - oy, corner.x - ox) - centerAngle;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+        minOffset = Math.min(minOffset, diff);
+        maxOffset = Math.max(maxOffset, diff);
+    }
+
+    const minAngle = centerAngle + minOffset;
+    const maxAngle = centerAngle + maxOffset;
+    const obstacles = [];
+
+    for (let y = 0; y < grid.length; y++) {
+        for (let x = 0; x < (grid[y]?.length ?? 0); x++) {
+            if ((x === originX && y === originY) || (x === targetX && y === targetY)) continue;
+            const cell = grid[y][x];
+            if (cell.type === 'wall') {
+                obstacles.push({ xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
+            } else if (cell.type === 'door') {
+                const box = getDoorHitbox(x, y, cell);
+                if (box) obstacles.push(box);
+            }
+        }
+    }
+
+    for (const player of players) {
+        if (player.hp <= 0 || (player.x === originX && player.y === originY)
+            || (player.x === targetX && player.y === targetY)) continue;
+        const halfSize = PLAYER_SHOOT_HITBOX_SIZE / 2;
+        obstacles.push({
+            xMin: player.x + 0.5 - halfSize,
+            yMin: player.y + 0.5 - halfSize,
+            xMax: player.x + 0.5 + halfSize,
+            yMax: player.y + 0.5 + halfSize
+        });
+    }
+
+    const rayIntersectsBox = (dx, dy, box, maxDist) => {
+        let tMin = 0;
+        let tMax = maxDist;
+
+        if (Math.abs(dx) < 1e-9) {
+            if (ox < box.xMin || ox > box.xMax) return false;
+        } else {
+            const tx1 = (box.xMin - ox) / dx;
+            const tx2 = (box.xMax - ox) / dx;
+            tMin = Math.max(tMin, Math.min(tx1, tx2));
+            tMax = Math.min(tMax, Math.max(tx1, tx2));
+        }
+
+        if (Math.abs(dy) < 1e-9) {
+            if (oy < box.yMin || oy > box.yMax) return false;
+        } else {
+            const ty1 = (box.yMin - oy) / dy;
+            const ty2 = (box.yMax - oy) / dy;
+            tMin = Math.max(tMin, Math.min(ty1, ty2));
+            tMax = Math.min(tMax, Math.max(ty1, ty2));
+        }
+
+        return tMax >= tMin && tMin >= 0 && tMin <= maxDist;
+    };
+
+    const rayCount = 15;
+    const distanceToTarget = Math.hypot((targetX + 0.5) - ox, (targetY + 0.5) - oy);
+    for (let index = 0; index < rayCount; index++) {
+        const ratio = index / (rayCount - 1);
+        const angle = minAngle + ratio * (maxAngle - minAngle);
+        const dx = Math.cos(angle);
+        const dy = Math.sin(angle);
+        if (!rayIntersectsBox(dx, dy, targetBox, distanceToTarget + 1)) continue;
+
+        let blocked = false;
+        for (const obstacle of obstacles) {
+            if (rayIntersectsBox(dx, dy, obstacle, distanceToTarget - 0.1)) {
+                blocked = true;
+                break;
+            }
+        }
+        if (!blocked) return true;
+    }
+
+    return false;
+}
+
+/** Matrice des cases sur lesquelles une flèche peut avoir une ligne de vue. */
+export function computeShootableCells({
+    grid,
+    players = [],
+    originX,
+    originY
+}) {
+    const height = grid.length;
+    const width = grid[0]?.length ?? 0;
+    const shootable = Array.from({ length: height }, () => Array(width).fill(false));
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            if (x === originX && y === originY) continue;
+            shootable[y][x] = hasLineOfSight({
+                grid,
+                players,
+                originX,
+                originY,
+                targetX: x,
+                targetY: y
+            });
+        }
+    }
+
+    return shootable;
+}
+
+/**
+ * Simule l'empreinte complète d'une explosion, réactions en chaîne comprises.
+ * Les murs ne sont pas détruits et n'arrêtent pas les explosions. Les TNT,
+ * portes et coussins sont détruits ; chaque joueur touché est compté une fois.
+ */
+export function computeTntBlastEffect({ grid, players = [], originX, originY, radius = Math.SQRT2 }) {
+    if (!grid[originY]?.[originX] || grid[originY][originX].type !== 'tnt') {
+        return { detonationCenters: [], blastCells: [], destroyedCells: [], affectedPlayerIds: [] };
+    }
+
+    const queue = [{ x: originX, y: originY }];
+    const queued = new Set([`${originX},${originY}`]);
+    const blastCells = new Map();
+    const destroyedCells = new Map();
+    const affectedPlayerIds = new Set();
+
+    for (let index = 0; index < queue.length; index++) {
+        const center = queue[index];
+        for (let y = Math.max(0, Math.floor(center.y - radius)); y <= Math.min(grid.length - 1, Math.ceil(center.y + radius)); y++) {
+            for (let x = Math.max(0, Math.floor(center.x - radius)); x <= Math.min((grid[y]?.length ?? 0) - 1, Math.ceil(center.x + radius)); x++) {
+                if (Math.hypot(x - center.x, y - center.y) > radius + 1e-9) continue;
+
+                const key = `${x},${y}`;
+                blastCells.set(key, { x, y });
+                const cell = grid[y][x];
+                if (cell.type === 'tnt' || cell.type === 'door' || cell.type === 'cushion') {
+                    destroyedCells.set(key, { x, y, type: cell.type });
+                    if (cell.type === 'tnt' && !queued.has(key)) {
+                        queued.add(key);
+                        queue.push({ x, y });
+                    }
+                }
+            }
+        }
+
+        for (const player of players) {
+            if (player.hp > 0 && Math.hypot(player.x - center.x, player.y - center.y) <= radius + 1e-9) {
+                affectedPlayerIds.add(player.id);
+            }
+        }
+    }
+
+    return {
+        detonationCenters: queue,
+        blastCells: [...blastCells.values()],
+        destroyedCells: [...destroyedCells.values()],
+        affectedPlayerIds: [...affectedPlayerIds]
+    };
+}

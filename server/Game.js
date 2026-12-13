@@ -1,5 +1,5 @@
 import { ARENA_TEMPLATES } from './arenas.js';
-import { computeReachableCells, getDoorHitbox as getDoorCollisionBox, PLAYER_SHOOT_HITBOX_SIZE } from '../public/js/collision.js';
+import { computeReachableCells, computeTntBlastEffect, hasLineOfSight as computeLineOfSight, getDoorHitbox as getDoorCollisionBox } from '../public/js/collision.js';
 
 const REACH_CHECKED_ACTIONS = new Set([
     'PLACE_CUSHION', 'MOVE', 'PLACE_DOOR', 'TOGGLE_DOOR',
@@ -100,110 +100,16 @@ export class Game {
         return getDoorCollisionBox(x, y, door);
     }
 
-    // Test d'intersection Rayon / Rectangle (Slab method)
-    rayIntersectsBox(ox, oy, dx, dy, box, maxDist) {
-        let tmin = 0;
-        let tmax = maxDist;
-
-        if (Math.abs(dx) < 1e-9) {
-            if (ox < box.xMin || ox > box.xMax) return false;
-        } else {
-            const tx1 = (box.xMin - ox) / dx;
-            const tx2 = (box.xMax - ox) / dx;
-            tmin = Math.max(tmin, Math.min(tx1, tx2));
-            tmax = Math.min(tmax, Math.max(tx1, tx2));
-        }
-
-        if (Math.abs(dy) < 1e-9) {
-            if (oy < box.yMin || oy > box.yMax) return false;
-        } else {
-            const ty1 = (box.yMin - oy) / dy;
-            const ty2 = (box.yMax - oy) / dy;
-            tmin = Math.max(tmin, Math.min(ty1, ty2));
-            tmax = Math.min(tmax, Math.max(ty1, ty2));
-        }
-
-        return tmax >= tmin && tmin >= 0 && tmin <= maxDist;
-    }
-
-    // Hitbox de joueur volontairement réduite (0.36 x 0.36).
-    getTargetAngleRange(ox, oy, tx, ty) {
-        const margin = (1 - PLAYER_SHOOT_HITBOX_SIZE) / 2;
-        const corners = [
-            { x: tx + margin, y: ty + margin },
-            { x: tx + 1 - margin, y: ty + margin },
-            { x: tx + margin, y: ty + 1 - margin },
-            { x: tx + 1 - margin, y: ty + 1 - margin }
-        ];
-
-        const centerAngle = Math.atan2((ty + 0.5) - oy, (tx + 0.5) - ox);
-        let minOffset = Infinity;
-        let maxOffset = -Infinity;
-
-        for (const c of corners) {
-            let diff = Math.atan2(c.y - oy, c.x - ox) - centerAngle;
-            while (diff > Math.PI) diff -= 2 * Math.PI;
-            while (diff < -Math.PI) diff += 2 * Math.PI;
-            minOffset = Math.min(minOffset, diff);
-            maxOffset = Math.max(maxOffset, diff);
-        }
-
-        return {
-            minAngle: centerAngle + minOffset,
-            maxAngle: centerAngle + maxOffset
-        };
-    }
-
-    // Lance plusieurs rayons entre angle min et angle max ; retourne true si au moins 1 rayon touche la cible
+    // Même géométrie que l'aperçu client : les deux restent synchronisés.
     hasLineOfSight(px, py, tx, ty) {
-        const ox = px + 0.5;
-        const oy = py + 0.5;
-        if (!Number.isInteger(tx) || !Number.isInteger(ty) || !this.grid[ty]?.[tx]) return false;
-        const margin = (1 - PLAYER_SHOOT_HITBOX_SIZE) / 2;
-        const targetBox = { xMin: tx + margin, yMin: ty + margin, xMax: tx + 1 - margin, yMax: ty + 1 - margin };
-        const { minAngle, maxAngle } = this.getTargetAngleRange(ox, oy, tx, ty);
-
-        // On collecte tous les obstacles (murs, portes, autres joueurs)
-        const obstacles = [];
-        for (let y = 0; y < this.height; y++) {
-            for (let x = 0; x < this.width; x++) {
-                if ((x === px && y === py) || (x === tx && y === ty)) continue;
-                const cell = this.grid[y][x];
-                if (cell.type === 'wall') {
-                    obstacles.push({ xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
-                } else if (cell.type === 'door') {
-                    obstacles.push(this.getDoorHitbox(x, y, cell));
-                } else if (this.getPlayerAt(x, y)) {
-                    const halfSize = PLAYER_SHOOT_HITBOX_SIZE / 2;
-                    obstacles.push({ xMin: x + 0.5 - halfSize, yMin: y + 0.5 - halfSize, xMax: x + 0.5 + halfSize, yMax: y + 0.5 + halfSize });
-                }
-            }
-        }
-
-        const RAY_COUNT = 15;
-        for (let i = 0; i < RAY_COUNT; i++) {
-            const t = RAY_COUNT === 1 ? 0.5 : i / (RAY_COUNT - 1);
-            const angle = minAngle + t * (maxAngle - minAngle);
-            const dx = Math.cos(angle);
-            const dy = Math.sin(angle);
-
-            // Distance jusqu'au point d'entrée de la cible sur ce rayon
-            const distToTarget = Math.hypot((tx + 0.5) - ox, (ty + 0.5) - oy);
-            if (!this.rayIntersectsBox(ox, oy, dx, dy, targetBox, distToTarget + 1)) continue;
-
-            // Vérifie si un obstacle coupe ce rayon avant la cible
-            let blocked = false;
-            for (const obs of obstacles) {
-                if (this.rayIntersectsBox(ox, oy, dx, dy, obs, distToTarget - 0.1)) {
-                    blocked = true;
-                    break;
-                }
-            }
-
-            if (!blocked) return true; // Au moins un rayon a touché !
-        }
-
-        return false;
+        return computeLineOfSight({
+            grid: this.grid,
+            players: this.players,
+            originX: px,
+            originY: py,
+            targetX: tx,
+            targetY: ty
+        });
     }
 
     handleAction(playerId, action) {
@@ -334,6 +240,11 @@ export class Game {
                 this.log(`${player.pseudo} fabrique +2 flèches.`);
                 break;
 
+            case 'CRAFT_TNT':
+                player.inventory.tnt = (player.inventory.tnt ?? 0) + 1;
+                this.log(`${player.pseudo} fabrique +1 TNT.`);
+                break;
+
             default:
                 return { error: 'Action inconnue.' };
         }
@@ -349,55 +260,22 @@ export class Game {
     }
 
     detonateTnt(x, y, triggerPlayer) {
-        const radius = 1;
-        const queue = [{ x, y }];
-        const queued = new Set([`${x},${y}`]);
-        const affectedPlayers = new Set();
-        let destroyedObjects = 0;
+        const effect = computeTntBlastEffect({
+            grid: this.grid,
+            players: this.players,
+            originX: x,
+            originY: y,
+            radius: Math.SQRT2
+        });
 
-        // Chaque TNT déclenchée ajoute sa propre explosion à la file.
-        // Le Set évite toute double détonation, même si plusieurs explosions
-        // se recouvrent ou si les TNT forment une boucle.
-        for (let index = 0; index < queue.length; index++) {
-            const center = queue[index];
-            const centerCell = this.grid[center.y]?.[center.x];
-            if (centerCell?.type === 'tnt') {
-                this.grid[center.y][center.x] = { type: 'empty' };
-                destroyedObjects++;
-            }
-
-            for (let cy = Math.max(0, center.y - 1); cy <= Math.min(this.height - 1, center.y + 1); cy++) {
-                for (let cx = Math.max(0, center.x - 1); cx <= Math.min(this.width - 1, center.x + 1); cx++) {
-                    if (Math.hypot(cx - center.x, cy - center.y) > radius + 1e-9) continue;
-
-                    const cell = this.grid[cy][cx];
-                    if (cell.type === 'tnt') {
-                        const key = `${cx},${cy}`;
-                        if (!queued.has(key)) {
-                            queued.add(key);
-                            queue.push({ x: cx, y: cy });
-                        }
-                        this.grid[cy][cx] = { type: 'empty' };
-                        destroyedObjects++;
-                    } else if (cell.type === 'door' || cell.type === 'cushion') {
-                        this.grid[cy][cx] = { type: 'empty' };
-                        destroyedObjects++;
-                    }
-                }
-            }
-
-            for (const victim of this.players) {
-                if (victim.hp > 0 && Math.hypot(victim.x - center.x, victim.y - center.y) <= radius + 1e-9) {
-                    affectedPlayers.add(victim);
-                }
-            }
+        for (const cell of effect.destroyedCells) {
+            this.grid[cell.y][cell.x] = { type: 'empty' };
         }
 
-        // Les zones de souffle d'une même chaîne sont traitées comme une seule
-        // déflagration : une cible ne subit donc pas plusieurs fois les 2 dégâts
-        // simplement parce que plusieurs TNT proches ont explosé.
+        const affectedIds = new Set(effect.affectedPlayerIds);
         const damagedPlayers = [];
-        for (const victim of affectedPlayers) {
+        for (const victim of this.players) {
+            if (!affectedIds.has(victim.id)) continue;
             victim.hp = Math.max(0, victim.hp - 2);
             damagedPlayers.push(`${victim.pseudo} (-2 PV, reste ${victim.hp})`);
         }
@@ -405,7 +283,7 @@ export class Game {
         const damageLog = damagedPlayers.length
             ? ` Joueurs touchés : ${damagedPlayers.join(', ')}.`
             : ' Aucun joueur touché.';
-        this.log(`💥 TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${queue.length} TNT explosée(s), ${destroyedObjects} élément(s) détruit(s).${damageLog}`);
+        this.log(`💥 TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${effect.detonationCenters.length} TNT explosée(s), ${effect.destroyedCells.length} élément(s) détruit(s).${damageLog}`);
     }
 
     clone() {

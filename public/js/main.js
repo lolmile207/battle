@@ -1,4 +1,4 @@
-import { computeReachableCells } from './collision.js';
+import { computeReachableCells, computeShootableCells, computeTntBlastEffect } from './collision.js';
 
 function getOrCreateSessionId() {
     let id = sessionStorage.getItem('arene_session_id');
@@ -233,6 +233,115 @@ socket.on('think_error', (message) => {
     error.classList.remove('hidden');
 });
 
+function getGridCellElement(gridEl, width, x, y) {
+    return gridEl.children[y * width + x] ?? null;
+}
+
+function clearHoverPreview(gridEl, infoEl, defaultMessage) {
+    gridEl.querySelectorAll('[data-hover-preview]').forEach(element => element.remove());
+    gridEl.querySelectorAll('[data-player-badge]').forEach(element => {
+        element.classList.remove('ring-4', 'ring-red-600', 'ring-offset-1');
+    });
+    gridEl.querySelectorAll('[data-default-reach]').forEach(element => element.classList.remove('hidden'));
+    infoEl.textContent = defaultMessage;
+}
+
+function hideDefaultReachOverlays(gridEl) {
+    gridEl.querySelectorAll('[data-default-reach]').forEach(element => element.classList.add('hidden'));
+}
+
+function addHoverMap(gridEl, width, map, className, previewName) {
+    for (let y = 0; y < map.length; y++) {
+        for (let x = 0; x < (map[y]?.length ?? 0); x++) {
+            if (!map[y][x]) continue;
+            const cell = getGridCellElement(gridEl, width, x, y);
+            if (!cell) continue;
+            const overlay = document.createElement('div');
+            overlay.className = `absolute inset-0 pointer-events-none z-20 ${className}`;
+            overlay.dataset.hoverPreview = previewName;
+            cell.appendChild(overlay);
+        }
+    }
+}
+
+function showPlayerHoverPreview(gridEl, infoEl, state, player, defaultMessage) {
+    clearHoverPreview(gridEl, infoEl, defaultMessage);
+    hideDefaultReachOverlays(gridEl);
+    const reachMap = computeReachableCells({
+        grid: state.grid,
+        players: state.players,
+        originX: player.x,
+        originY: player.y,
+        ignorePlayerId: player.id
+    });
+    const shootMap = computeShootableCells({
+        grid: state.grid,
+        players: state.players,
+        originX: player.x,
+        originY: player.y
+    });
+
+    addHoverMap(gridEl, state.width, reachMap, 'border-2 border-sky-600 bg-sky-300/25', 'click');
+    addHoverMap(gridEl, state.width, shootMap, 'border-2 border-amber-500 bg-amber-200/30', 'arrow');
+
+    const countCells = map => map.reduce((total, row) => total + row.filter(Boolean).length, 0);
+    infoEl.textContent = `${player.pseudo} — clic : ${countCells(reachMap)} case(s) en portée · flèche : ${countCells(shootMap)} case(s) en ligne de tir.`;
+}
+
+function showTntHoverPreview(gridEl, infoEl, state, x, y, defaultMessage) {
+    clearHoverPreview(gridEl, infoEl, defaultMessage);
+    hideDefaultReachOverlays(gridEl);
+    const effect = computeTntBlastEffect({
+        grid: state.grid,
+        players: state.players,
+        originX: x,
+        originY: y,
+        radius: Math.SQRT2
+    });
+    if (!effect.detonationCenters.length) return;
+
+    for (const cellPosition of effect.blastCells) {
+        const cell = getGridCellElement(gridEl, state.width, cellPosition.x, cellPosition.y);
+        if (!cell) continue;
+        const overlay = document.createElement('div');
+        overlay.className = 'absolute inset-0 pointer-events-none z-20 border border-red-500 bg-red-500/20';
+        overlay.dataset.hoverPreview = 'blast';
+        cell.appendChild(overlay);
+    }
+
+    for (const cellPosition of effect.destroyedCells) {
+        const cell = getGridCellElement(gridEl, state.width, cellPosition.x, cellPosition.y);
+        if (!cell) continue;
+        const overlay = document.createElement('div');
+        overlay.className = 'absolute inset-0 pointer-events-none z-20 border-4 border-red-700 bg-red-600/30';
+        overlay.dataset.hoverPreview = 'blast-hit';
+        cell.appendChild(overlay);
+    }
+
+    for (const playerId of effect.affectedPlayerIds) {
+        const player = state.players.find(candidate => candidate.id === playerId);
+        if (!player) continue;
+        const cell = getGridCellElement(gridEl, state.width, player.x, player.y);
+        const badge = cell?.querySelector('[data-player-badge]');
+        badge?.classList.add('ring-4', 'ring-red-600', 'ring-offset-1');
+    }
+
+    const counts = effect.destroyedCells.reduce((result, cell) => {
+        result[cell.type] = (result[cell.type] ?? 0) + 1;
+        return result;
+    }, {});
+    const destroyedSummary = [
+        counts.tnt ? `${counts.tnt} TNT` : null,
+        counts.door ? `${counts.door} porte(s)` : null,
+        counts.cushion ? `${counts.cushion} coussin(s)` : null
+    ].filter(Boolean).join(', ') || 'aucun objet destructible';
+    const affectedNames = state.players
+        .filter(player => effect.affectedPlayerIds.includes(player.id))
+        .map(player => player.pseudo);
+    const playersSummary = affectedNames.length ? ` · joueurs touchés (-2 PV) : ${affectedNames.join(', ')}` : ' · aucun joueur touché';
+    infoEl.textContent = `Explosion en chaîne : ${effect.detonationCenters.length} TNT · ${destroyedSummary}${playersSummary}.`;
+}
+
 // --- RENDU DE L'ARÈNE ---
 function renderGame(state, { sandbox = false } = {}) {
     if (!sandbox) gameState = state;
@@ -288,6 +397,9 @@ function renderGame(state, { sandbox = false } = {}) {
         : null;
 
     const gridEl = document.getElementById(sandbox ? 'think-arena-grid' : 'arena-grid');
+    const hoverInfoEl = document.getElementById(sandbox ? 'think-arena-hover-info' : 'arena-hover-info');
+    const hoverDefaultMessage = 'Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.';
+    hoverInfoEl.textContent = hoverDefaultMessage;
     gridEl.style.gridTemplateColumns = `repeat(${state.width}, 2.5rem)`;
     gridEl.innerHTML = '';
 
@@ -302,6 +414,8 @@ function renderGame(state, { sandbox = false } = {}) {
 
             const cell = document.createElement('div');
             cell.className = 'w-10 h-10 border-r border-b border-black flex items-center justify-center text-xs cursor-pointer relative overflow-hidden';
+            cell.dataset.gridX = String(x);
+            cell.dataset.gridY = String(y);
             if (isCenterZone) cell.classList.add('bg-amber-50');
 
             if (cellData.type === 'wall') {
@@ -327,25 +441,33 @@ function renderGame(state, { sandbox = false } = {}) {
                     <span class="absolute w-1.5 h-1.5 bg-black rounded-full z-10" style="${hingePos}"></span>
                 `;
             } else if (cellData.type === 'tnt') {
-                cell.innerHTML = '<div class="w-full h-full flex items-center justify-center bg-orange-200 text-xl border border-orange-600" title="TNT — déclenchable par une flèche">💣</div>';
+                cell.innerHTML = '<div class="w-full h-full flex items-center justify-center bg-orange-200 text-xl border border-orange-600" title="Survole pour prévisualiser le souffle et les réactions en chaîne">💣</div>';
+                cell.addEventListener('pointerenter', () => showTntHoverPreview(gridEl, hoverInfoEl, state, x, y, hoverDefaultMessage));
+                cell.addEventListener('pointerleave', () => clearHoverPreview(gridEl, hoverInfoEl, hoverDefaultMessage));
             }
 
             if (activeReachMap?.[y]?.[x]) {
                 const ring = document.createElement('div');
                 ring.className = 'absolute inset-0 border-2 border-blue-500 bg-blue-200/10 pointer-events-none z-20';
+                ring.dataset.defaultReach = 'true';
                 cell.appendChild(ring);
             }
             if (enemyReachMap?.[y]?.[x]) {
                 const ring = document.createElement('div');
                 ring.className = 'absolute inset-1 border border-dashed border-red-600 bg-red-200/20 pointer-events-none z-20';
+                ring.dataset.defaultReach = 'true';
                 cell.appendChild(ring);
             }
 
             if (playerHere) {
                 const badge = document.createElement('div');
                 badge.className = 'absolute inset-1 border border-black flex items-center justify-center font-bold text-[10px] text-white shadow-sm z-30';
+                badge.dataset.playerBadge = 'true';
                 badge.style.backgroundColor = playerHere.color;
                 badge.textContent = playerHere.pseudo.slice(0, 3).toUpperCase();
+                badge.title = `Survole pour voir les portées de ${playerHere.pseudo}`;
+                badge.addEventListener('pointerenter', () => showPlayerHoverPreview(gridEl, hoverInfoEl, state, playerHere, hoverDefaultMessage));
+                badge.addEventListener('pointerleave', () => clearHoverPreview(gridEl, hoverInfoEl, hoverDefaultMessage));
                 cell.appendChild(badge);
             }
 

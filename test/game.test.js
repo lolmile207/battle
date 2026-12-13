@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/Game.js';
+import { computeShootableCells, computeTntBlastEffect } from '../public/js/collision.js';
 
 function makeGame() {
     const game = new Game('test', [
@@ -120,4 +121,97 @@ test('les TNT voisines déclenchent une réaction en chaîne sans exploser deux 
     assert.equal(game.players[1].hp, 1);
     assert.match(game.logs.at(-1), /3 TNT explosée/);
     assert.equal(game.winner, null);
+});
+
+
+test('fabriquer une TNT ajoute une unité et consomme une action', () => {
+    const game = makeGame();
+    game.players[0].inventory.tnt = 0;
+
+    const result = game.handleAction('p1', { type: 'CRAFT_TNT' });
+
+    assert.equal(result.success, true);
+    assert.equal(game.players[0].inventory.tnt, 1);
+    assert.equal(game.players[0].actionsLeft, 2);
+    assert.match(game.logs.at(-1), /fabrique \+1 TNT/);
+});
+
+test('la prévisualisation TNT inclut exactement les explosions en chaîne et leurs cibles', () => {
+    const game = makeGame();
+    game.players[0].x = 4;
+    game.players[0].y = 6;
+    game.players[1].x = 6;
+    game.players[1].y = 6;
+    game.grid[5][4] = { type: 'tnt', ownerId: 'p1' };
+    game.grid[5][5] = { type: 'tnt', ownerId: 'p2' };
+    game.grid[5][6] = { type: 'tnt', ownerId: 'p2' };
+    game.grid[5][8] = { type: 'tnt', ownerId: 'p2' };
+    game.grid[6][5] = { type: 'cushion', ownerId: 'p1' };
+    game.grid[4][6] = { type: 'door', facing: 'N', isOpen: false };
+
+    const preview = computeTntBlastEffect({
+        grid: game.grid,
+        players: game.players,
+        originX: 4,
+        originY: 5
+    });
+
+    assert.equal(preview.detonationCenters.length, 3);
+    assert.deepEqual(new Set(preview.affectedPlayerIds), new Set(['p1', 'p2']));
+    assert.equal(preview.destroyedCells.filter(cell => cell.type === 'tnt').length, 3);
+    assert.equal(preview.destroyedCells.some(cell => cell.type === 'cushion' && cell.x === 5 && cell.y === 6), true);
+    assert.equal(preview.destroyedCells.some(cell => cell.type === 'door' && cell.x === 6 && cell.y === 4), true);
+    assert.equal(preview.destroyedCells.some(cell => cell.x === 8 && cell.y === 5), false);
+});
+
+test('l’aperçu des flèches utilise la même ligne de vue que la validation serveur', () => {
+    const game = makeGame();
+    game.players[0].x = 2;
+    game.players[0].y = 5;
+    game.players[1].x = 10;
+    game.players[1].y = 10;
+    game.grid[5][4] = { type: 'wall' };
+
+    const map = computeShootableCells({
+        grid: game.grid,
+        players: game.players,
+        originX: 2,
+        originY: 5
+    });
+
+    assert.equal(map[5][4], true, 'la case du mur elle-même peut être ciblée');
+    assert.equal(map[5][5], false, 'le mur bloque les cases derrière lui');
+    assert.equal(map[4][3], game.hasLineOfSight(2, 5, 3, 4));
+});
+
+
+test('le rayon TNT sqrt(2) inclut les diagonales, détruit leurs blocs et chaîne les TNT', () => {
+    const game = makeGame();
+    game.players[0].x = 4;
+    game.players[0].y = 5;
+    game.players[1].x = 3;
+    game.players[1].y = 4; // distance sqrt(2) : touché en diagonale
+    game.grid[5][4] = { type: 'tnt', ownerId: 'p1' };
+    game.grid[4][5] = { type: 'door', facing: 'N', isOpen: false };
+    game.grid[4][3] = { type: 'cushion', ownerId: 'p2' };
+    game.grid[6][5] = { type: 'tnt', ownerId: 'p2' }; // TNT en diagonale : réaction en chaîne
+
+    const preview = computeTntBlastEffect({
+        grid: game.grid,
+        players: game.players,
+        originX: 4,
+        originY: 5
+    });
+
+    assert.equal(preview.detonationCenters.length, 2);
+    assert.equal(preview.blastCells.some(cell => cell.x === 5 && cell.y === 4), true);
+    assert.equal(preview.destroyedCells.some(cell => cell.type === 'door' && cell.x === 5 && cell.y === 4), true);
+    assert.equal(preview.destroyedCells.some(cell => cell.type === 'cushion' && cell.x === 3 && cell.y === 4), true);
+    assert.equal(preview.affectedPlayerIds.includes('p2'), true);
+
+    game.detonateTnt(4, 5, game.players[0]);
+    assert.equal(game.grid[4][5].type, 'empty');
+    assert.equal(game.grid[4][3].type, 'empty');
+    assert.equal(game.grid[6][5].type, 'empty');
+    assert.equal(game.players[1].hp, 1);
 });
