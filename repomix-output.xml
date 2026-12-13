@@ -1,0 +1,1304 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+public/
+  assets/
+    .xdp-cushion.png-9NHD86
+    .xdp-wall.png-IcdRiX
+    cushion.png
+    door.png
+    wall.png
+  js/
+    main.js
+    network.js
+    renderer.js
+  index.html
+server/
+  arenas.js
+  Game.js
+  index.js
+  LobbyManager.js
+.gitignore
+brouillon.txt
+package.json
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="server/arenas.js">
+export const ARENA_TEMPLATES = {
+    classique: [
+        "###########",
+        "#S..#.#..S#",
+        "#.C.....C.#",
+        "#.........#",
+        "##.......##",
+        "#.........#",
+        "##.......##",
+        "#.........#",
+        "#.C.....C.#",
+        "#S..#.#..S#",
+        "###########"
+    ]
+};
+</file>
+
+<file path="public/js/network.js">
+
+</file>
+
+<file path="public/js/renderer.js">
+
+</file>
+
+<file path="server/Game.js">
+import { ARENA_TEMPLATES } from './arenas.js';
+
+export class Game {
+    constructor(groupId, members, templateName = 'classique') {
+
+        this.groupId = groupId;
+        this.logs = [];
+        this.winner = null;
+
+        const template = ARENA_TEMPLATES[templateName] || ARENA_TEMPLATES.classique;
+        this.height = template.length;
+        this.width = template[0].length;
+        this.grid = [];
+        const spawns = [];
+
+        const PLAYER_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#eab308', '#a855f7', '#ec4899'];
+
+        // 1. Génération de la grille depuis le template
+        for (let y = 0; y < this.height; y++) {
+            const row = [];
+            for (let x = 0; x < this.width; x++) {
+                const char = template[y][x];
+                if (char === '#') {
+                    row.push({ type: 'wall' });
+                } else if (char === 'C') {
+                    row.push({ type: 'cushion', ownerID: null});
+                } else if (char === 'S') {
+                    row.push({ type: 'cushion' });
+                    spawns.push({ x, y });
+                } else {
+                    row.push({ type: 'empty' });
+                }
+            }
+            this.grid.push(row);
+        }
+
+        // 2. Initialisation des joueurs sur les points de spawn
+        this.players = members.map((m, index) => {
+            const spawn = spawns[index % spawns.length];
+            this.grid[spawn.y][spawn.x].ownerId = m.id; // Le coussin de départ lui appartient
+            return {
+                id: m.id,
+                pseudo: m.pseudo,
+                color: PLAYER_COLORS[index % PLAYER_COLORS.length],
+                x: spawn.x,
+                y: spawn.y,
+                hp: 3,
+                actionsLeft: 3,
+                inventory: {
+                    cushions: 2,
+                    doors: 1,
+                    arrows: 2
+                }
+            };
+        });
+
+        this.turnNumber = 1;
+        this.currentTurnIndex = Math.floor(Math.random() * this.players.length);
+        this.log(`Partie démarrée (1er joueur tiré au sort). Tour 1 : ${this.getCurrentPlayer().pseudo} (tir interdit au tour 1).`);
+    }
+
+    log(msg) {
+        const time = new Date().toLocaleTimeString('fr-FR', { hour12: false });
+        this.logs.push(`[${time}] ${msg}`);
+    }
+
+    getCurrentPlayer() {
+        return this.players[this.currentTurnIndex];
+    }
+
+    getPlayerAt(x, y) {
+        return this.players.find(p => p.hp > 0 && p.x === x && p.y === y);
+    }
+
+    // Distance euclidienne entre le centre du joueur (px+0.5, py+0.5) et le point le plus proche de la case cible [tx..tx+1, ty..ty+1]
+    isWithinReach(px, py, tx, ty, reach = 3) {
+        if (tx < 0 || tx >= this.width || ty < 0 || ty >= this.height) return false;
+        const cx = px + 0.5;
+        const cy = py + 0.5;
+        const closestX = Math.max(tx, Math.min(cx, tx + 1));
+        const closestY = Math.max(ty, Math.min(cy, ty + 1));
+        const dist = Math.hypot(cx - closestX, cy - closestY);
+        return dist <= reach;
+    }
+
+    // Retourne le rectangle de collision [xMin, yMin, xMax, yMax] d'une porte selon son bord actif
+    getDoorHitbox(x, y, door) {
+        const t = 2/16; // Épaisseur de la porte (20% d'une case)
+        // Quel bord de la case est actuellement occupé par le battant ?
+        const activeSide = {
+            E: door.isOpen ? 'S' : 'E',
+            S: door.isOpen ? 'W' : 'S',
+            W: door.isOpen ? 'N' : 'W',
+            N: door.isOpen ? 'E' : 'N'
+        }[door.facing];
+
+        switch (activeSide) {
+            case 'E': return { xMin: x + 1 - t, yMin: y, xMax: x + 1, yMax: y + 1 };
+            case 'S': return { xMin: x, yMin: y + 1 - t, xMax: x + 1, yMax: y + 1 };
+            case 'W': return { xMin: x, yMin: y, xMax: x + t, yMax: y + 1 };
+            case 'N': return { xMin: x, yMin: y, xMax: x + 1, yMax: y + t };
+        }
+    }
+
+    // Test d'intersection Rayon / Rectangle (Slab method)
+    rayIntersectsBox(ox, oy, dx, dy, box, maxDist) {
+        let tmin = 0;
+        let tmax = maxDist;
+
+        if (Math.abs(dx) < 1e-9) {
+            if (ox < box.xMin || ox > box.xMax) return false;
+        } else {
+            const tx1 = (box.xMin - ox) / dx;
+            const tx2 = (box.xMax - ox) / dx;
+            tmin = Math.max(tmin, Math.min(tx1, tx2));
+            tmax = Math.min(tmax, Math.max(tx1, tx2));
+        }
+
+        if (Math.abs(dy) < 1e-9) {
+            if (oy < box.yMin || oy > box.yMax) return false;
+        } else {
+            const ty1 = (box.yMin - oy) / dy;
+            const ty2 = (box.yMax - oy) / dy;
+            tmin = Math.max(tmin, Math.min(ty1, ty2));
+            tmax = Math.min(tmax, Math.max(ty1, ty2));
+        }
+
+        return tmax >= tmin && tmin >= 0 && tmin <= maxDist;
+    }
+
+    // Calcule l'angle min et l'angle max de la hitbox cible (0.6x0.6 au centre de la case pour laisser passer les tirs rasants)
+    getTargetAngleRange(ox, oy, tx, ty) {
+        const margin = 0.2;
+        const corners = [
+            { x: tx + margin, y: ty + margin },
+            { x: tx + 1 - margin, y: ty + margin },
+            { x: tx + margin, y: ty + 1 - margin },
+            { x: tx + 1 - margin, y: ty + 1 - margin }
+        ];
+
+        const centerAngle = Math.atan2((ty + 0.5) - oy, (tx + 0.5) - ox);
+        let minOffset = Infinity;
+        let maxOffset = -Infinity;
+
+        for (const c of corners) {
+            let diff = Math.atan2(c.y - oy, c.x - ox) - centerAngle;
+            while (diff > Math.PI) diff -= 2 * Math.PI;
+            while (diff < -Math.PI) diff += 2 * Math.PI;
+            minOffset = Math.min(minOffset, diff);
+            maxOffset = Math.max(maxOffset, diff);
+        }
+
+        return {
+            minAngle: centerAngle + minOffset,
+            maxAngle: centerAngle + maxOffset
+        };
+    }
+
+    // Lance plusieurs rayons entre angle min et angle max ; retourne true si au moins 1 rayon touche la cible
+    hasLineOfSight(px, py, tx, ty) {
+        const ox = px + 0.5;
+        const oy = py + 0.5;
+        const targetBox = { xMin: tx + 0.2, yMin: ty + 0.2, xMax: tx + 0.8, yMax: ty + 0.8 };
+        const { minAngle, maxAngle } = this.getTargetAngleRange(ox, oy, tx, ty);
+
+        // On collecte tous les obstacles (murs, portes, autres joueurs)
+        const obstacles = [];
+        for (let y = 0; y < this.height; y++) {
+            for (let x = 0; x < this.width; x++) {
+                if ((x === px && y === py) || (x === tx && y === ty)) continue;
+                const cell = this.grid[y][x];
+                if (cell.type === 'wall') {
+                    obstacles.push({ xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
+                } else if (cell.type === 'door') {
+                    obstacles.push(this.getDoorHitbox(x, y, cell));
+                } else if (this.getPlayerAt(x, y)) {
+                    obstacles.push({ xMin: x + 0.2, yMin: y + 0.2, xMax: x + 0.8, yMax: y + 0.8 });
+                }
+            }
+        }
+
+        const RAY_COUNT = 15;
+        for (let i = 0; i < RAY_COUNT; i++) {
+            const t = RAY_COUNT === 1 ? 0.5 : i / (RAY_COUNT - 1);
+            const angle = minAngle + t * (maxAngle - minAngle);
+            const dx = Math.cos(angle);
+            const dy = Math.sin(angle);
+
+            // Distance jusqu'au point d'entrée de la cible sur ce rayon
+            const distToTarget = Math.hypot((tx + 0.5) - ox, (ty + 0.5) - oy);
+            if (!this.rayIntersectsBox(ox, oy, dx, dy, targetBox, distToTarget + 1)) continue;
+
+            // Vérifie si un obstacle coupe ce rayon avant la cible
+            let blocked = false;
+            for (const obs of obstacles) {
+                if (this.rayIntersectsBox(ox, oy, dx, dy, obs, distToTarget - 0.1)) {
+                    blocked = true;
+                    break;
+                }
+            }
+
+            if (!blocked) return true; // Au moins un rayon a touché !
+        }
+
+        return false;
+    }
+
+    handleAction(playerId, action) {
+        if (this.winner) return { error: 'La partie est terminée.' };
+
+        const player = this.getCurrentPlayer();
+        if (player.id !== playerId) return { error: "Ce n'est pas ton tour." };
+        if (player.actionsLeft <= 0) return { error: "Plus d'actions ce tour-ci." };
+
+        const { type, x, y } = action;
+        const targetCell = (x !== undefined && y !== undefined) ? this.grid[y]?.[x] : null;
+
+        switch (type) {
+            case 'PLACE_CUSHION':
+                if (player.inventory.cushions <= 0) return { error: 'Aucun coussin en stock.' };
+                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
+                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
+                
+                targetCell.type = 'cushion';
+                targetCell.ownerId = player.id;
+                player.inventory.cushions--;
+                this.log(`${player.pseudo} pose un coussin en (${x},${y}).`);
+                break;
+
+            case 'MOVE':
+                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
+                if (!targetCell || targetCell.type !== 'cushion') return { error: 'Tu ne peux te déplacer que sur un coussin.' };
+                if (this.getPlayerAt(x, y)) return { error: 'Case occupée.' };
+
+                player.x = x;
+                player.y = y;
+                this.log(`${player.pseudo} saute en (${x},${y}).`);
+                break;
+
+            case 'PLACE_DOOR': {
+                if (player.inventory.doors <= 0) return { error: 'Aucune porte en stock.' };
+                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
+                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
+
+                // Orientation N/S/E/W selon la position relative au joueur
+                const dx = x - player.x;
+                const dy = y - player.y;
+                let facing = 'E';
+                if (Math.abs(dx) >= Math.abs(dy)) {
+                    facing = dx >= 0 ? 'E' : 'W';
+                } else {
+                    facing = dy >= 0 ? 'S' : 'N';
+                }
+
+                targetCell.type = 'door';
+                targetCell.facing = facing;
+                targetCell.isOpen = false;
+                player.inventory.doors--;
+                this.log(`${player.pseudo} pose une porte [${facing}] en (${x},${y}).`);
+                break;
+            }
+
+            case 'TOGGLE_DOOR':
+                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
+                if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
+
+                targetCell.isOpen = !targetCell.isOpen;
+                this.log(`${player.pseudo} ${targetCell.isOpen ? 'ouvre' : 'ferme'} la porte en (${x},${y}).`);
+                break;
+
+            case 'BREAK_DOOR':
+                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
+                if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
+
+                targetCell.type = 'empty';
+                delete targetCell.facing;
+                delete targetCell.isOpen;
+                this.log(`${player.pseudo} détruit une porte en (${x},${y}).`);
+                break;
+
+            case 'SHOOT':
+                if (this.turnNumber === 1) return { error: 'Impossible de tirer au tour 1 !' };
+                if (player.inventory.arrows <= 0) return { error: 'Plus de flèches.' };
+                if (x === player.x && y === player.y) return { error: 'Tu ne peux pas te tirer dessus.' };
+                if (!this.hasLineOfSight(player.x, player.y, x, y)) return { error: 'Ligne de vue bloquée !' };
+
+                player.inventory.arrows--;
+                const victim = this.getPlayerAt(x, y);
+                if (victim) {
+                    victim.hp--;
+                    this.log(`🎯 ${player.pseudo} tire sur ${victim.pseudo} ! (-1 PV, reste ${victim.hp})`);
+                } else {
+                    this.log(`💨 ${player.pseudo} tire une flèche dans le vide en (${x},${y}).`);
+                }
+                break;
+
+            case 'BREAK_CUSHION':
+                if (!this.isWithinReach(player.x, player.y, x, y)) return { error: 'Hors de portée (max 3).' };
+                if (!targetCell || targetCell.type !== 'cushion') return { error: "Ce n'est pas un coussin." };
+                if (this.getPlayerAt(x, y)) return { error: 'Impossible de casser un coussin occupé.' };
+
+                targetCell.type = 'empty';
+                delete targetCell.ownerId;
+                this.log(`${player.pseudo} détruit un coussin en (${x},${y}).`);
+                break;
+
+            case 'CRAFT_DOOR':
+                player.inventory.doors += 1;
+                this.log(`${player.pseudo} fabrique +1 porte.`);
+                break;
+
+            case 'CRAFT_CUSHIONS':
+                player.inventory.cushions += 2;
+                this.log(`${player.pseudo} fabrique +2 coussins.`);
+                break;
+
+            case 'CRAFT_ARROWS':
+                player.inventory.arrows += 2;
+                this.log(`${player.pseudo} fabrique +2 flèches.`);
+                break;
+
+            default:
+                return { error: 'Action inconnue.' };
+        }
+
+        player.actionsLeft--;
+        this.checkWinCondition();
+
+        if (!this.winner && player.actionsLeft <= 0) {
+            this.nextTurn();
+        }
+
+        return { success: true };
+    }
+
+    nextTurn() {
+        const alivePlayers = this.players.filter(p => p.hp > 0);
+        if (alivePlayers.length <= 1) return;
+
+        do {
+            this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
+        } while (this.players[this.currentTurnIndex].hp <= 0);
+
+        this.turnNumber++;
+        const nextP = this.getCurrentPlayer();
+        nextP.actionsLeft = 3;
+        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (3 actions) ---`);
+    }
+
+    checkWinCondition() {
+        // 1. Victoire par élimination
+        const alive = this.players.filter(p => p.hp > 0);
+        if (alive.length === 1) {
+            this.winner = alive[0];
+            this.log(`🏆 VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR ÉLIMINATION !`);
+            return;
+        }
+
+        // 2. Victoire par contrôle du carré central 3x3
+        const midX = Math.floor(this.width / 2);
+        const midY = Math.floor(this.height / 2);
+        let centerOwnerId = null;
+        let fullControl = true;
+
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                const cell = this.grid[midY + dy][midX + dx];
+                if (cell.type !== 'cushion' || !cell.ownerId) {
+                    fullControl = false;
+                    break;
+                }
+                if (centerOwnerId === null) {
+                    centerOwnerId = cell.ownerId;
+                } else if (cell.ownerId !== centerOwnerId) {
+                    fullControl = false;
+                    break;
+                }
+            }
+            if (!fullControl) break;
+        }
+
+        if (fullControl && centerOwnerId) {
+            this.winner = this.players.find(p => p.id === centerOwnerId);
+            this.log(`🏆 VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR CONTRÔLE DU CENTRE 3x3 !`);
+        }
+    }
+
+    getState() {
+        return {
+            width: this.width,
+            height: this.height,
+            grid: this.grid,
+            players: this.players,
+            currentTurnPlayerId: this.getCurrentPlayer()?.id,
+            winner: this.winner,
+            logs: this.logs
+        };
+    }
+}
+</file>
+
+<file path="package.json">
+{
+  "name": "battle",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lolmile207/battle.git"
+  },
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/lolmile207/battle/issues"
+  },
+  "homepage": "https://github.com/lolmile207/battle#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4"
+  }
+}
+</file>
+
+<file path="public/js/main.js">
+function getOrCreateSessionId() {
+    let id = sessionStorage.getItem('arene_session_id');
+    if (!id) {
+        id = crypto.randomUUID ? crypto.randomUUID() : `sess_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        sessionStorage.setItem('arene_session_id', id);
+    }
+    return id;
+}
+
+const socket = io({
+    auth: { sessionId: getOrCreateSessionId() }
+});
+
+let myPlayer = null;
+let myGroup = null;
+let pendingInviteGroupId = null;
+let gameState = null;
+let selectedAction = 'MOVE';
+
+// --- DOM ---
+const screenLogin = document.getElementById('screen-login');
+const screenLobby = document.getElementById('screen-lobby');
+const screenGame = document.getElementById('screen-game');
+const inputPseudo = document.getElementById('input-pseudo');
+const loginError = document.getElementById('login-error');
+
+// --- LOBBY EVENTS ---
+document.getElementById('btn-login').onclick = () => socket.emit('login', inputPseudo.value);
+inputPseudo.onkeypress = (e) => { if (e.key === 'Enter') socket.emit('login', inputPseudo.value); };
+document.getElementById('btn-create-group').onclick = () => socket.emit('create_group');
+document.getElementById('btn-leave-group').onclick = () => socket.emit('leave_group');
+document.getElementById('btn-start-game').onclick = () => socket.emit('start_game');
+document.getElementById('btn-accept-invite').onclick = () => {
+    if (pendingInviteGroupId) {
+        socket.emit('accept_invite', pendingInviteGroupId);
+        document.getElementById('modal-invite').close();
+    }
+};
+document.getElementById('btn-logout').onclick = () => {
+    socket.emit('logout');
+    sessionStorage.removeItem('arene_session_id');
+    location.reload();
+};
+
+// --- SELECTION D'ACTIONS EN JEU ---
+document.querySelectorAll('.action-btn').forEach(btn => {
+    btn.onclick = () => {
+        selectedAction = btn.dataset.action;
+        updateActionButtonsUI();
+        if (gameState) renderGame(gameState);
+    };
+});
+
+document.querySelectorAll('.craft-btn').forEach(btn => {
+    btn.onclick = () => {
+        socket.emit('game_action', { type: btn.dataset.craft });
+    };
+});
+
+document.getElementById('btn-export-logs').onclick = () => {
+    if (!gameState) return;
+    const blob = new Blob([gameState.logs.join('\n')], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `partie_${Date.now()}.txt`;
+    a.click();
+};
+
+function updateActionButtonsUI() {
+    document.querySelectorAll('.action-btn').forEach(btn => {
+        if (btn.dataset.action === selectedAction) {
+            btn.classList.add('bg-black', 'text-white');
+            btn.classList.remove('hover:bg-gray-200');
+        } else {
+            btn.classList.remove('bg-black', 'text-white');
+            btn.classList.add('hover:bg-gray-200');
+        }
+    });
+}
+updateActionButtonsUI();
+
+// --- SOCKET LISTENERS ---
+socket.on('login_error', (msg) => {
+    loginError.textContent = msg;
+    loginError.classList.remove('hidden');
+});
+
+socket.on('login_success', (player) => {
+    myPlayer = player;
+    document.getElementById('header-pseudo').textContent = `CONNECTÉ : ${player.pseudo}`;
+    document.getElementById('btn-logout').classList.remove('hidden');
+    screenLogin.classList.add('hidden');
+    screenLobby.classList.remove('hidden');
+});
+
+socket.on('session_restored', ({ player, group, gameState: restoredGame }) => {
+    myPlayer = player;
+    myGroup = group;
+    document.getElementById('header-pseudo').textContent = `CONNECTÉ : ${player.pseudo}`;
+    document.getElementById('btn-logout').classList.remove('hidden');
+    screenLogin.classList.add('hidden');
+
+    if (restoredGame) {
+        screenLobby.classList.add('hidden');
+        screenGame.classList.remove('hidden');
+        renderGame(restoredGame);
+    } else {
+        screenLobby.classList.remove('hidden');
+        if (group) {
+            document.getElementById('no-group-view').classList.add('hidden');
+            document.getElementById('in-group-view').classList.remove('hidden');
+            document.getElementById('list-group-members').innerHTML = group.members
+                .map(m => `<li>${m.pseudo} ${m.id === group.hostId ? '[HÔTE]' : ''}</li>`).join('');
+            if (group.hostId === myPlayer.id && group.members.length >= 2) {
+                document.getElementById('btn-start-game').classList.remove('hidden');
+            }
+        }
+    }
+});
+
+socket.on('players_updated', (players) => {
+    const list = document.getElementById('list-players');
+    list.innerHTML = '';
+    players.forEach(p => {
+        const li = document.createElement('li');
+        li.className = 'flex justify-between items-center';
+        const isMe = p.id === myPlayer?.id;
+        li.innerHTML = `<span>${p.pseudo} ${isMe ? '(toi)' : ''}</span>`;
+
+        if (myGroup && !isMe && p.groupId !== myGroup.id) {
+            const btn = document.createElement('button');
+            btn.className = 'border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white';
+            btn.textContent = 'Inviter';
+            btn.onclick = () => {
+                socket.emit('send_invite', p.id);
+                btn.disabled = true;
+                btn.textContent = 'Invité';
+            };
+            li.appendChild(btn);
+        }
+        list.appendChild(li);
+    });
+});
+
+socket.on('group_updated', (group) => {
+    myGroup = group;
+    const noGroup = document.getElementById('no-group-view');
+    const inGroup = document.getElementById('in-group-view');
+    if (!group) {
+        noGroup.classList.remove('hidden');
+        inGroup.classList.add('hidden');
+        return;
+    }
+    noGroup.classList.add('hidden');
+    inGroup.classList.remove('hidden');
+
+    const membersList = document.getElementById('list-group-members');
+    membersList.innerHTML = group.members.map(m => `<li>${m.pseudo} ${m.id === group.hostId ? '[HÔTE]' : ''}</li>`).join('');
+
+    const btnStart = document.getElementById('btn-start-game');
+    if (group.hostId === myPlayer?.id && group.members.length >= 2) {
+        btnStart.classList.remove('hidden');
+    } else {
+        btnStart.classList.add('hidden');
+    }
+});
+
+socket.on('receive_invite', ({ groupId, fromPseudo }) => {
+    pendingInviteGroupId = groupId;
+    document.getElementById('invite-text').textContent = `${fromPseudo} t'invite dans son groupe.`;
+    document.getElementById('modal-invite').showModal();
+});
+
+socket.on('game_started', (state) => {
+    screenLobby.classList.add('hidden');
+    screenGame.classList.remove('hidden');
+    renderGame(state);
+});
+
+socket.on('game_updated', (state) => {
+    document.getElementById('game-error').classList.add('hidden');
+    renderGame(state);
+});
+
+socket.on('game_error', (msg) => {
+    const err = document.getElementById('game-error');
+    err.textContent = `ERREUR : ${msg}`;
+    err.classList.remove('hidden');
+});
+
+// --- RENDU DE L'ARÈNE ---
+function isWithinReach(px, py, tx, ty, reach = 3) {
+    const cx = px + 0.5;
+    const cy = py + 0.5;
+    const closestX = Math.max(tx, Math.min(cx, tx + 1));
+    const closestY = Math.max(ty, Math.min(cy, ty + 1));
+    return Math.hypot(cx - closestX, cy - closestY) <= reach;
+}
+
+function renderGame(state) {
+    gameState = state;
+    const me = state.players.find(p => p.id === myPlayer.id);
+    const isMyTurn = state.currentTurnPlayerId === myPlayer.id;
+    const activePlayer = state.players.find(p => p.id === state.currentTurnPlayerId);
+
+    // En-tête de tour
+    const turnInd = document.getElementById('turn-indicator');
+    if (state.winner) {
+        turnInd.textContent = `PARTIE TERMINÉE - VAINQUEUR : ${state.winner.pseudo}`;
+    } else {
+        turnInd.textContent = isMyTurn ? '>>> C\'EST TON TOUR <<<' : `TOUR DE : ${activePlayer?.pseudo}`;
+    }
+    document.getElementById('actions-indicator').textContent = `Actions : ${activePlayer?.actionsLeft || 0}/3`;
+
+    // Grille
+    const gridEl = document.getElementById('arena-grid');
+    gridEl.style.gridTemplateColumns = `repeat(${state.width}, 2.5rem)`;
+    gridEl.innerHTML = '';
+
+    const midX = Math.floor(state.width / 2);
+    const midY = Math.floor(state.height / 2);
+
+    for (let y = 0; y < state.height; y++) {
+        for (let x = 0; x < state.width; x++) {
+            const cellData = state.grid[y][x];
+            const playerHere = state.players.find(p => p.hp > 0 && p.x === x && p.y === y);
+            const isCenterZone = Math.abs(x - midX) <= 1 && Math.abs(y - midY) <= 1;
+
+            const div = document.createElement('div');
+            div.className = 'w-10 h-10 border-r border-b border-black flex items-center justify-center text-xs cursor-pointer relative overflow-hidden';
+
+            // Délimitation discrète de la zone centrale 3x3
+            if (isCenterZone) {
+                div.classList.add('bg-amber-50');
+            }
+
+            // 1. MURS
+            if (cellData.type === 'wall') {
+                div.innerHTML = `<img src="/assets/wall.png" alt="mur" class="w-full h-full object-cover" />`;
+            } 
+            // 2. COUSSINS (Texture N&B + Filtre couleur façon Minecraft)
+            else if (cellData.type === 'cushion') {
+                const owner = state.players.find(p => p.id === cellData.ownerId);
+                const tintColor = owner ? owner.color : '#a3a3a3'; // Gris si coussin neutre de départ
+
+                div.innerHTML = `
+                    <img src="/assets/cushion.png" alt="coussin" class="w-full h-full object-cover" />
+                    <div class="absolute inset-0 mix-blend-multiply opacity-75 pointer-events-none" style="background-color: ${tintColor};"></div>
+                `;
+            } 
+            // 3. PORTES (Texture unique pivotant autour de son gond en sens horaire)
+            else if (cellData.type === 'door') {
+                // Angle de base quand la porte est fermée (en supposant door.png dessinée collée en haut / Nord)
+                const baseAngle = { N: 0, E: 90, S: 180, W: 270 }[cellData.facing] || 0;
+                // Ouverture = +90° en sens horaire autour du gond
+                const totalAngle = baseAngle + (cellData.isOpen ? 90 : 0);
+
+                // Point de pivot (gond) dans la case selon l'orientation
+                const hingePos = {
+                    N: 'top: 2px; right: 2px;',    // Gond Nord-Est
+                    E: 'bottom: 2px; right: 2px;', // Gond Sud-Est
+                    S: 'bottom: 2px; left: 2px;',  // Gond Sud-Ouest
+                    W: 'top: 2px; left: 2px;'      // Gond Nord-Ouest
+                }[cellData.facing];
+
+                div.innerHTML = `
+                    <img src="/assets/door.png" alt="porte" 
+                         class="w-full h-full object-contain transition-transform duration-150" 
+                         style="transform: rotate(${totalAngle}deg);" />
+                    <span class="absolute w-1.5 h-1.5 bg-black rounded-full z-10" style="${hingePos}"></span>
+                `;
+            }
+
+            // 4. JOUEURS (Affiché par-dessus le coussin)
+            if (playerHere) {
+                const badge = document.createElement('div');
+                badge.className = 'absolute inset-1 border border-black flex items-center justify-center font-bold text-[10px] text-white shadow-sm z-10';
+                badge.style.backgroundColor = playerHere.color;
+                badge.textContent = playerHere.pseudo.slice(0, 3).toUpperCase();
+                div.appendChild(badge);
+            }
+
+            // 5. PRÉVISUALISATION PORTÉE CIRCULAIRE (Reach 3)
+            if (isMyTurn && me && selectedAction !== 'SHOOT' && cellData.type !== 'wall') {
+                if (isWithinReach(me.x, me.y, x, y, 3)) {
+                    const ring = document.createElement('div');
+                    ring.className = 'absolute inset-0 border-2 border-blue-500 pointer-events-none z-20';
+                    div.appendChild(ring);
+                }
+            }
+
+            div.onclick = () => {
+                if (!isMyTurn || state.winner) return;
+                socket.emit('game_action', { type: selectedAction, x, y });
+            };
+
+            gridEl.appendChild(div);
+        }
+    }
+
+    // Stats & Inventaires
+    const statsEl = document.getElementById('game-players-stats');
+    statsEl.innerHTML = state.players.map(p => `
+        <div class="border border-gray-400 p-2 ${p.hp <= 0 ? 'opacity-40 line-through' : ''}">
+            <div class="font-bold flex justify-between items-center">
+                <span class="flex items-center gap-1.5">
+                    <span class="inline-block w-3 h-3 border border-black" style="background-color: ${p.color};"></span>
+                    ${p.pseudo}
+                </span>
+                <span>PV: ${p.hp}/3</span>
+            </div>
+            <div>Coussins: ${p.inventory.cushions} | Portes: ${p.inventory.doors} | Flèches: ${p.inventory.arrows}</div>
+        </div>
+    `).join('');
+
+    // Logs
+    const logsEl = document.getElementById('game-logs');
+    logsEl.innerHTML = state.logs.map(l => `<div>${l}</div>`).join('');
+    logsEl.scrollTop = logsEl.scrollHeight;
+}
+</file>
+
+<file path="public/index.html">
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>ARENE.EXE</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
+
+    <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
+        <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
+        <div class="flex items-center gap-3">
+            <span id="header-pseudo" class="text-xs">NON CONNECTÉ</span>
+            <button id="btn-logout" class="hidden border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
+        </div>
+    </header>
+
+    <!-- ÉCRAN 1 : LOGIN -->
+    <div id="screen-login" class="border border-black p-4 max-w-sm">
+        <p class="font-bold mb-2">IDENTIFICATION</p>
+        <p id="login-error" class="text-red-600 text-xs mb-2 hidden"></p>
+        <div class="flex gap-2">
+            <input id="input-pseudo" type="text" placeholder="Pseudo..." class="border border-black px-2 py-1 flex-1 outline-none" maxlength="16" />
+            <button id="btn-login" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">OK</button>
+        </div>
+    </div>
+
+    <!-- ÉCRAN 2 : LOBBY -->
+    <div id="screen-lobby" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="border border-black p-4">
+            <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS EN LIGNE</p>
+            <ul id="list-players" class="space-y-1"></ul>
+        </div>
+
+        <div class="border border-black p-4">
+            <p class="font-bold border-b border-black pb-1 mb-2">GROUPE</p>
+            <div id="no-group-view">
+                <button id="btn-create-group" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">Créer un groupe</button>
+            </div>
+            <div id="in-group-view" class="hidden space-y-3">
+                <ul id="list-group-members" class="list-disc pl-5"></ul>
+                <div class="flex gap-2 pt-2 border-t border-black">
+                    <button id="btn-start-game" class="hidden border border-black px-3 py-1 bg-black text-white hover:bg-gray-800">Lancer la partie</button>
+                    <button id="btn-leave-group" class="border border-black px-3 py-1 hover:bg-gray-200">Quitter</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ÉCRAN 3 : JEU -->
+    <div id="screen-game" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <!-- Colonne 1 & 2 : Grille + Actions -->
+        <div class="lg:col-span-2 space-y-4">
+            <div class="border border-black p-3 flex justify-between items-center bg-gray-50">
+                <span id="turn-indicator" class="font-bold">...</span>
+                <span id="actions-indicator">Actions : 0/3</span>
+            </div>
+
+            <p id="game-error" class="text-red-600 text-xs font-bold hidden"></p>
+
+            <!-- L'ARÈNE -->
+            <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
+
+            <!-- PANNEAU D'ACTIONS -->
+            <div class="border border-black p-3 space-y-3">
+                <p class="font-bold text-xs border-b border-black pb-1">1. SÉLECTIONNER UNE ACTION (PUIS CLIQUER SUR LA GRILLE)</p>
+                <div class="flex flex-wrap gap-2" id="grid-actions">
+                    <button data-action="MOVE" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer (Coussin)</button>
+                    <button data-action="PLACE_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Coussin</button>
+                    <button data-action="PLACE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Porte</button>
+                    <button data-action="TOGGLE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter Porte</button>
+                    <button data-action="SHOOT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer Flèche</button>
+                    <button data-action="BREAK_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Coussin</button>
+                    <button data-action="BREAK_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Porte</button>
+                </div>
+
+                <p class="font-bold text-xs border-b border-black pb-1 pt-2">2. ACTIONS INSTANTANÉES (CRAFT)</p>
+                <div class="flex flex-wrap gap-2">
+                    <button data-craft="CRAFT_DOOR" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 Porte</button>
+                    <button data-craft="CRAFT_CUSHIONS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Coussins</button>
+                    <button data-craft="CRAFT_ARROWS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Flèches</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Colonne 3 : Joueurs, Inventaire & Logs -->
+        <div class="space-y-4">
+            <div class="border border-black p-3">
+                <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
+                <div id="game-players-stats" class="space-y-2 text-xs"></div>
+            </div>
+
+            <div class="border border-black p-3 flex flex-col h-80">
+                <div class="flex justify-between items-center border-b border-black pb-1 mb-2">
+                    <span class="font-bold">JOURNAL</span>
+                    <button id="btn-export-logs" class="text-xs underline hover:text-gray-600">Exporter .txt</button>
+                </div>
+                <div id="game-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALE INVITATION -->
+    <dialog id="modal-invite" class="border border-black p-4 bg-white">
+        <p class="font-bold mb-2">INVITATION</p>
+        <p id="invite-text" class="mb-4"></p>
+        <div class="flex gap-2">
+            <button id="btn-accept-invite" class="border border-black px-3 py-1 bg-black text-white">Rejoindre</button>
+            <form method="dialog"><button class="border border-black px-3 py-1">Refuser</button></form>
+        </div>
+    </dialog>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/js/main.js"></script>
+</body>
+</html>
+</file>
+
+<file path="server/index.js">
+import express from 'express';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
+import { LobbyManager } from './LobbyManager.js';
+const lobby = new LobbyManager();
+
+import { Game } from './Game.js';
+const games = new Map(); // groupId -> instance de Game
+
+const app = express();
+app.use(express.static('public'));
+
+const httpServer = createServer(app);
+const io = new Server(httpServer);
+
+io.on('connection', (socket) => {
+    const sessionId = socket.handshake.auth?.sessionId;
+    if (!sessionId) return socket.disconnect();
+
+    // Tentative de reprise automatique de session (ex: après F5)
+    const existingPlayer = lobby.reconnect(sessionId, socket.id);
+    if (existingPlayer) {
+        if (existingPlayer.groupId) {
+            socket.join(existingPlayer.groupId);
+        }
+        const activeGame = existingPlayer.groupId ? games.get(existingPlayer.groupId) : null;
+        socket.emit('session_restored', {
+            player: existingPlayer,
+            group: existingPlayer.groupId ? lobby.getGroupData(existingPlayer.groupId) : null,
+            gameState: activeGame ? activeGame.getState() : null
+        });
+        io.emit('players_updated', lobby.getAllPlayers());
+    }
+
+    // 1. Connexion initiale avec pseudo
+    socket.on('login', (pseudo) => {
+        const result = lobby.addPlayer(sessionId, socket.id, pseudo);
+        if (result.error) {
+            return socket.emit('login_error', result.error);
+        }
+
+        socket.emit('login_success', result.player);
+        io.emit('players_updated', lobby.getAllPlayers());
+    });
+
+    // 1b. Déconnexion volontaire (Log off)
+    socket.on('logout', () => {
+        const player = lobby.players.get(sessionId);
+        const oldGroupId = player?.groupId;
+        const res = lobby.logoutPlayer(sessionId);
+
+        if (oldGroupId) socket.leave(oldGroupId);
+        if (res?.updatedGroup) {
+            io.to(res.updatedGroup.id).emit('group_updated', res.updatedGroup);
+        }
+        io.emit('players_updated', lobby.getAllPlayers());
+    });
+
+    // 2. Créer un groupe
+    socket.on('create_group', () => {
+        const group = lobby.createGroup(sessionId);
+        if (!group) return;
+
+        socket.join(group.id);
+        socket.emit('group_updated', lobby.getGroupData(group.id));
+        io.emit('players_updated', lobby.getAllPlayers());
+    });
+
+    // 3. Envoyer une invitation à un joueur (via son sessionId)
+    socket.on('send_invite', (targetSessionId) => {
+        const sender = lobby.players.get(sessionId);
+        const target = lobby.players.get(targetSessionId);
+        if (!sender || !sender.groupId || !target) return;
+
+        io.to(target.socketId).emit('receive_invite', {
+            groupId: sender.groupId,
+            fromPseudo: sender.pseudo
+        });
+    });
+
+    // 4. Accepter une invitation
+    socket.on('accept_invite', (groupId) => {
+        const group = lobby.joinGroup(sessionId, groupId);
+        if (!group) return;
+
+        socket.join(group.id);
+        io.to(group.id).emit('group_updated', lobby.getGroupData(group.id));
+        io.emit('players_updated', lobby.getAllPlayers());
+    });
+
+    // 5. Quitter le groupe
+    socket.on('leave_group', () => {
+        const player = lobby.players.get(sessionId);
+        const oldGroupId = player?.groupId;
+        const res = lobby.leaveGroup(sessionId);
+
+        if (oldGroupId) socket.leave(oldGroupId);
+        socket.emit('group_updated', null);
+
+        if (res?.updatedGroup) {
+            io.to(res.updatedGroup.id).emit('group_updated', res.updatedGroup);
+        }
+        io.emit('players_updated', lobby.getAllPlayers());
+    });
+
+    // 6. Lancer la partie
+    socket.on('start_game', () => {
+        const player = lobby.players.get(sessionId);
+        if (!player || !player.groupId) return;
+
+        const group = lobby.groups.get(player.groupId);
+        if (!group || group.hostId !== sessionId) return;
+
+        const groupData = lobby.getGroupData(group.id);
+        const game = new Game(group.id, groupData.members, 'classique');
+        games.set(group.id, game);
+
+        io.to(group.id).emit('game_started', game.getState());
+    });
+
+    // 7. Action en jeu
+    socket.on('game_action', (action) => {
+        const player = lobby.players.get(sessionId);
+        if (!player || !player.groupId) return;
+
+        const game = games.get(player.groupId);
+        if (!game) return;
+
+        const result = game.handleAction(sessionId, action);
+        if (result.error) {
+            return socket.emit('game_error', result.error);
+        }
+
+        io.to(player.groupId).emit('game_updated', game.getState());
+    });
+
+    // 8. Fermeture / Refresh d'onglet
+    socket.on('disconnect', () => {
+        lobby.setOffline(sessionId, socket.id);
+        io.emit('players_updated', lobby.getAllPlayers());
+    });
+});
+
+
+const PORT = process.env.PORT || 3000;
+
+httpServer.listen(PORT, () => {
+    console.log("server démarré sur http://localhost:${PORT}");
+});
+</file>
+
+<file path="server/LobbyManager.js">
+export class LobbyManager {
+    constructor() {
+        this.players = new Map(); // sessionId -> { id, socketId, pseudo, groupId, online }
+        this.groups = new Map();  // groupId -> { id, hostId, members: [] }
+    }
+
+    // Reconnexion automatique via sessionId au chargement de la page
+    reconnect(sessionId, socketId) {
+        const player = this.players.get(sessionId);
+        if (!player) return null;
+
+        player.socketId = socketId;
+        player.online = true;
+        return player;
+    }
+
+    addPlayer(sessionId, socketId, pseudo) {
+        const cleanPseudo = pseudo.trim();
+        if (!cleanPseudo) return { error: 'Le pseudo ne peut pas être vide.' };
+
+        for (const p of this.players.values()) {
+            if (p.id !== sessionId && p.pseudo.toLowerCase() === cleanPseudo.toLowerCase()) {
+                return { error: 'Ce pseudo est déjà utilisé.' };
+            }
+        }
+
+        const player = {
+            id: sessionId,
+            socketId,
+            pseudo: cleanPseudo,
+            groupId: null,
+            online: true
+        };
+        this.players.set(sessionId, player);
+        return { player };
+    }
+
+    // Marque simplement hors-ligne lors d'un F5 au lieu de détruire le joueur/la partie
+    setOffline(sessionId, socketId) {
+        const player = this.players.get(sessionId);
+        if (player && player.socketId === socketId) {
+            player.online = false;
+        }
+    }
+
+    // Déconnexion volontaire (bouton Log off)
+    logoutPlayer(sessionId) {
+        const res = this.leaveGroup(sessionId);
+        this.players.delete(sessionId);
+        return res;
+    }
+
+    createGroup(hostId) {
+        const player = this.players.get(hostId);
+        if (!player) return null;
+
+        this.leaveGroup(hostId);
+
+        const groupId = `group_${hostId}`;
+        const group = {
+            id: groupId,
+            hostId: hostId,
+            members: [hostId]
+        };
+
+        this.groups.set(groupId, group);
+        player.groupId = groupId;
+        return group;
+    }
+
+    joinGroup(playerId, groupId) {
+        const player = this.players.get(playerId);
+        const group = this.groups.get(groupId);
+        if (!player || !group) return null;
+
+        this.leaveGroup(playerId);
+
+        group.members.push(playerId);
+        player.groupId = groupId;
+        return group;
+    }
+
+    leaveGroup(playerId) {
+        const player = this.players.get(playerId);
+        if (!player || !player.groupId) return null;
+
+        const groupId = player.groupId;
+        const group = this.groups.get(groupId);
+        player.groupId = null;
+
+        if (!group) return null;
+
+        group.members = group.members.filter(id => id !== playerId);
+
+        if (group.members.length === 0) {
+            this.groups.delete(groupId);
+            return { deletedGroupId: groupId };
+        }
+
+        if (group.hostId === playerId) {
+            group.hostId = group.members[0];
+        }
+
+        return { updatedGroup: this.getGroupData(groupId) };
+    }
+
+    getAllPlayers() {
+        return Array.from(this.players.values()).filter(p => p.online);
+    }
+
+    getGroupData(groupId) {
+        const group = this.groups.get(groupId);
+        if (!group) return null;
+
+        return {
+            id: group.id,
+            hostId: group.hostId,
+            members: group.members.map(id => this.players.get(id)).filter(Boolean)
+        };
+    }
+}
+</file>
+
+<file path=".gitignore">
+node_modules
+*/.env
+.env
+</file>
+
+<file path="brouillon.txt">
+Le jeu :
+
+une arène carrée avec des éléments de décor
+
+les joueurs jouent chacun leur tour, et ont 3 actions par tour
+
+Ils peuvent consommer une action avec l'un de ces trois mouvements :
+    - placer un coussin
+    - se déplacer sur un coussin
+    - placer une porte
+    - intéragir avec une porte
+    - tirer une flèche
+    - casser un coussin
+    - casser une porte
+    - obtenir 1 porte supplémentaire
+    - obtenir deux coussins supplémentaires
+    - obtenir deux flèches supplémentaires
+
+Tout se fait avec une reach de 3 blocs, sauf le tir de flèche. Pas de régen, le but du jeu est de tuer l'adversaire
+
+La vue est en topdown
+
+c'est un projet "blague", pour ma classe
+
+Quand on lance le site, on rentre juste un pseudo. Pas de token d'id, le pseudo fait le taff. 
+On a une liste de joueurs connectés et on peut envoyer une invitation à un groupe pour lancer les parties (possibilité d'étendre à plus que 1v1)
+
+En gros le flow quand on rejoint le site :
+entrer pseudo > créer groupe / rejoindre groupe > lancer une partie avec les membres du groupes
+
+
+
+mon idée :
+
+/
+    server.js //gère les actions du clients, fais les appels à la db via database.js
+    //pas besoin de database, à la limite à la fin de la partie on peut exporter la partie en texte.
+    public/
+        client.js //ou client.vue
+
+Tout est fait avec tailwindcss, et possiblement daisyUI, je ne veux pas écrire du css c'est une horreur.
+Je sais pas s'il manque des choses à mon archi, sûrement si je veux éviter des .js de 15000 lignes. Un peu la flemme de faire un vue controller manager system pour un projet aussi basique.
+
+
+
+Comment commencer?
+
+faire de l'arène une classe javascript, et l'instancier dans le serveur. 
+créer les fonctions élémentaires pour intéragir avec l'arène
+Je n'en ai jamais utilisé mais je voudrais utiliser des websockets pour communiquer entre le serveur et le client
+créer les fonctions élémentaires pour que le joueur puisse envoyer un coup
+créer les fonctions élémentaires pour que le serveur puisse envoyer l'update aux adversaires.
+</file>
+
+</files>

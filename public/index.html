@@ -1,19 +1,117 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="dark">
+<html lang="fr">
 <head>
-    <meta charset="UTF-8" />
-    <title> 'I &lt;3 furry porn 3' </title>
-    <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" type="text/css" />
+    <meta charset="UTF-8">
+    <title>ARENE.EXE</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="p-10 flex flex-col items-center gap-4">
+<body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
 
-    <h1 class="text-3xl font-bold">Test WebSocket</h1>
-    <button id="btn-test" class="btn btn-primary">Envoyer un message au serveur</button>
-    <p id="status" class="text-accent">En attente...</p>
+    <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
+        <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
+        <div class="flex items-center gap-3">
+            <span id="header-pseudo" class="text-xs">NON CONNECTÉ</span>
+            <button id="btn-logout" class="hidden border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
+        </div>
+    </header>
+
+    <!-- ÉCRAN 1 : LOGIN -->
+    <div id="screen-login" class="border border-black p-4 max-w-sm">
+        <p class="font-bold mb-2">IDENTIFICATION</p>
+        <p id="login-error" class="text-red-600 text-xs mb-2 hidden"></p>
+        <div class="flex gap-2">
+            <input id="input-pseudo" type="text" placeholder="Pseudo..." class="border border-black px-2 py-1 flex-1 outline-none" maxlength="16" />
+            <button id="btn-login" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">OK</button>
+        </div>
+    </div>
+
+    <!-- ÉCRAN 2 : LOBBY -->
+    <div id="screen-lobby" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="border border-black p-4">
+            <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS EN LIGNE</p>
+            <ul id="list-players" class="space-y-1"></ul>
+        </div>
+
+        <div class="border border-black p-4">
+            <p class="font-bold border-b border-black pb-1 mb-2">GROUPE</p>
+            <div id="no-group-view">
+                <button id="btn-create-group" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">Créer un groupe</button>
+            </div>
+            <div id="in-group-view" class="hidden space-y-3">
+                <ul id="list-group-members" class="list-disc pl-5"></ul>
+                <div class="flex gap-2 pt-2 border-t border-black">
+                    <button id="btn-start-game" class="hidden border border-black px-3 py-1 bg-black text-white hover:bg-gray-800">Lancer la partie</button>
+                    <button id="btn-leave-group" class="border border-black px-3 py-1 hover:bg-gray-200">Quitter</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ÉCRAN 3 : JEU -->
+    <div id="screen-game" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <!-- Colonne 1 & 2 : Grille + Actions -->
+        <div class="lg:col-span-2 space-y-4">
+            <div class="border border-black p-3 flex justify-between items-center bg-gray-50">
+                <span id="turn-indicator" class="font-bold">...</span>
+                <span id="actions-indicator">Actions : 0/3</span>
+            </div>
+
+            <p id="game-error" class="text-red-600 text-xs font-bold hidden"></p>
+
+            <!-- L'ARÈNE -->
+            <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
+
+            <!-- PANNEAU D'ACTIONS -->
+            <div class="border border-black p-3 space-y-3">
+                <p class="font-bold text-xs border-b border-black pb-1">1. SÉLECTIONNER UNE ACTION (PUIS CLIQUER SUR LA GRILLE)</p>
+                <div class="flex flex-wrap gap-2" id="grid-actions">
+                    <button data-action="MOVE" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer (Coussin)</button>
+                    <button data-action="PLACE_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Coussin</button>
+                    <button data-action="PLACE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Porte</button>
+                    <button data-action="TOGGLE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter Porte</button>
+                    <button data-action="SHOOT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer Flèche</button>
+                    <button data-action="BREAK_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Coussin</button>
+                    <button data-action="BREAK_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Porte</button>
+                </div>
+
+                <p class="font-bold text-xs border-b border-black pb-1 pt-2">2. ACTIONS INSTANTANÉES (CRAFT)</p>
+                <div class="flex flex-wrap gap-2">
+                    <button data-craft="CRAFT_DOOR" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 Porte</button>
+                    <button data-craft="CRAFT_CUSHIONS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Coussins</button>
+                    <button data-craft="CRAFT_ARROWS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Flèches</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Colonne 3 : Joueurs, Inventaire & Logs -->
+        <div class="space-y-4">
+            <div class="border border-black p-3">
+                <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
+                <div id="game-players-stats" class="space-y-2 text-xs"></div>
+            </div>
+
+            <div class="border border-black p-3 flex flex-col h-80">
+                <div class="flex justify-between items-center border-b border-black pb-1 mb-2">
+                    <span class="font-bold">JOURNAL</span>
+                    <button id="btn-export-logs" class="text-xs underline hover:text-gray-600">Exporter .txt</button>
+                </div>
+                <div id="game-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALE INVITATION -->
+    <dialog id="modal-invite" class="border border-black p-4 bg-white">
+        <p class="font-bold mb-2">INVITATION</p>
+        <p id="invite-text" class="mb-4"></p>
+        <div class="flex gap-2">
+            <button id="btn-accept-invite" class="border border-black px-3 py-1 bg-black text-white">Rejoindre</button>
+            <form method="dialog"><button class="border border-black px-3 py-1">Refuser</button></form>
+        </div>
+    </dialog>
 
     <script src="/socket.io/socket.io.js"></script>
-    
     <script type="module" src="/js/main.js"></script>
 </body>
 </html>
