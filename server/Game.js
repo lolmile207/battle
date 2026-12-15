@@ -1,6 +1,17 @@
 import { ARENA_TEMPLATES } from './arenas.js';
 import { computeReachableCells, computeTntBlastEffect, hasLineOfSight as computeLineOfSight, getDoorHitbox as getDoorCollisionBox } from '../public/js/collision.js';
 
+const CONFIG = {
+    initialHp: Number(process.env.INITIAL_HP) || 3,
+    actionsPerTurn: Number(process.env.ACTIONS_PER_TURN) || 3,
+    startCushions: Number(process.env.START_CUSHIONS) || 2,
+    startDoors: Number(process.env.START_DOORS) || 1,
+    startArrows: Number(process.env.START_ARROWS) || 2,
+    startTnt: Number(process.env.START_TNT) || 1,
+    centerWinCushions: Number(process.env.CENTER_WIN_CUSHIONS) || 4,
+    tntDamage: Number(process.env.TNT_DAMAGE) || 2
+};
+
 const REACH_CHECKED_ACTIONS = new Set([
     'PLACE_CUSHION', 'MOVE', 'PLACE_DOOR', 'TOGGLE_DOOR',
     'BREAK_DOOR', 'BREAK_CUSHION', 'PLACE_TNT'
@@ -34,6 +45,10 @@ export class Game {
                 } else if (char === 'S') {
                     row.push({ type: 'cushion' });
                     spawns.push({ x, y });
+                } else if (char === 'T') {
+                    row.push({ type: 'tnt', ownerId: null });
+                } else if (char === 'D') {
+                    row.push({ type: 'door', facing: 'N', isOpen: false });
                 } else {
                     row.push({ type: 'empty' });
                 }
@@ -42,22 +57,25 @@ export class Game {
         }
 
         // 2. Initialisation des joueurs sur les points de spawn
+        if (!spawns.length) {
+            throw new Error(`La carte "${this.mapName}" doit contenir au moins un spawn (S).`);
+        }
         this.players = members.map((m, index) => {
             const spawn = spawns[index % spawns.length];
-            this.grid[spawn.y][spawn.x].ownerId = m.id; // Le coussin de départ lui appartient
+            this.grid[spawn.y][spawn.x].ownerId = m.id;
             return {
                 id: m.id,
                 pseudo: m.pseudo,
                 color: PLAYER_COLORS[index % PLAYER_COLORS.length],
                 x: spawn.x,
                 y: spawn.y,
-                hp: 3,
-                actionsLeft: 3,
+                hp: CONFIG.initialHp,
+                actionsLeft: CONFIG.actionsPerTurn,
                 inventory: {
-                    cushions: 2,
-                    doors: 1,
-                    arrows: 2,
-                    tnt: 1
+                    cushions: CONFIG.startCushions,
+                    doors: CONFIG.startDoors,
+                    arrows: CONFIG.startArrows,
+                    tnt: CONFIG.startTnt
                 }
             };
         });
@@ -101,7 +119,6 @@ export class Game {
         return getDoorCollisionBox(x, y, door);
     }
 
-    // Même géométrie que l'aperçu client : les deux restent synchronisés.
     hasLineOfSight(px, py, tx, ty) {
         return computeLineOfSight({
             grid: this.grid,
@@ -211,9 +228,9 @@ export class Game {
                 const victim = this.getPlayerAt(x, y);
                 if (victim) {
                     victim.hp--;
-                    this.log(`🎯 ${player.pseudo} tire sur ${victim.pseudo} ! (-1 PV, reste ${victim.hp})`);
+                    this.log(`${player.pseudo} tire sur ${victim.pseudo} ! (-1 PV, reste ${victim.hp})`);
                 } else {
-                    this.log(`💨 ${player.pseudo} tire une flèche dans le vide en (${x},${y}).`);
+                    this.log(`${player.pseudo} tire une flèche dans le vide en (${x},${y}).`);
                 }
                 break;
 
@@ -277,14 +294,14 @@ export class Game {
         const damagedPlayers = [];
         for (const victim of this.players) {
             if (!affectedIds.has(victim.id)) continue;
-            victim.hp = Math.max(0, victim.hp - 2);
+            victim.hp = Math.max(0, victim.hp - CONFIG.tntDamage);
             damagedPlayers.push(`${victim.pseudo} (-2 PV, reste ${victim.hp})`);
         }
 
         const damageLog = damagedPlayers.length
             ? ` Joueurs touchés : ${damagedPlayers.join(', ')}.`
             : ' Aucun joueur touché.';
-        this.log(`💥 TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${effect.detonationCenters.length} TNT explosée(s), ${effect.destroyedCells.length} élément(s) détruit(s).${damageLog}`);
+        this.log(`TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${effect.detonationCenters.length} TNT explosée(s), ${effect.destroyedCells.length} élément(s) détruit(s).${damageLog}`);
     }
 
     clone() {
@@ -301,8 +318,8 @@ export class Game {
 
         this.turnNumber++;
         const nextP = this.getCurrentPlayer();
-        nextP.actionsLeft = 3;
-        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (3 actions) ---`);
+        nextP.actionsLeft = CONFIG.actionsPerTurn;
+        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (${nextP.actionsLeft} actions) ---`);
     }
 
     checkWinCondition() {
@@ -310,41 +327,32 @@ export class Game {
         const alive = this.players.filter(p => p.hp > 0);
         if (alive.length === 0) {
             this.winner = { id: null, pseudo: 'ÉGALITÉ' };
-            this.log('🤝 ÉGALITÉ : tous les joueurs ont été éliminés.');
+            this.log('ÉGALITÉ : tous les joueurs ont été éliminés.');
             return;
         }
         if (alive.length === 1) {
             this.winner = alive[0];
-            this.log(`🏆 VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR ÉLIMINATION !`);
+            this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR ÉLIMINATION !`);
             return;
         }
 
-        // 2. Victoire par contrôle du carré central 3x3
         const midX = Math.floor(this.width / 2);
         const midY = Math.floor(this.height / 2);
-        let centerOwnerId = null;
-        let fullControl = true;
+        let playerControl = Array(this.players.length).fill(0);
 
         for (let dy = -1; dy <= 1; dy++) {
             for (let dx = -1; dx <= 1; dx++) {
                 const cell = this.grid[midY + dy][midX + dx];
                 if (cell.type !== 'cushion' || !cell.ownerId) {
-                    fullControl = false;
-                    break;
+                    continue;
                 }
-                if (centerOwnerId === null) {
-                    centerOwnerId = cell.ownerId;
-                } else if (cell.ownerId !== centerOwnerId) {
-                    fullControl = false;
-                    break;
+                const playerIndex = this.players.findIndex(player => player.id === cell.ownerId);
+                if (playerIndex !== -1) playerControl[playerIndex]++;
+                if (playerControl[playerIndex] >= CONFIG.centerWinCushions) {
+                    this.winner = this.players[playerIndex];
+                    this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR CONTRÔLE DU CENTRE 3x3 !`);
                 }
             }
-            if (!fullControl) break;
-        }
-
-        if (fullControl && centerOwnerId) {
-            this.winner = this.players.find(p => p.id === centerOwnerId);
-            this.log(`🏆 VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR CONTRÔLE DU CENTRE 3x3 !`);
         }
     }
 

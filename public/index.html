@@ -1,8 +1,15 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="light">
+<style>
+    html.dark-mode { filter: invert(0.92) hue-rotate(180deg); background: #141414; }
+    html.dark-mode img,
+    html.dark-mode [data-player-badge] { filter: invert(1) hue-rotate(180deg); }
+</style>
+<script type="module" src="/js/theme.js"></script>
 <head>
     <meta charset="UTF-8">
     <title>ARENE.EXE</title>
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" type="text/css" />
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
@@ -10,8 +17,9 @@
     <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
         <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
         <div class="flex items-center gap-3">
+            <button id="btn-theme" type="button" class="border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">🌙 Nuit</button>
             <span id="header-pseudo" class="text-xs">NON CONNECTÉ</span>
-            <button id="btn-logout" class="hidden border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
+            <button id="btn-logout" class="hidden border border-blxack px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
         </div>
     </header>
 
@@ -34,6 +42,7 @@
 
         <div class="border border-black p-4">
             <p class="font-bold border-b border-black pb-1 mb-2">GROUPE</p>
+            <a href="/arena-editor.html" target="_blank" class="inline-flex border border-cyan-700 text-cyan-800 px-3 py-1 rounded text-xs mb-3 hover:bg-cyan-50">Ouvrir l’éditeur d’arène</a>
             <div id="no-group-view">
                 <button id="btn-create-group" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">Créer un groupe</button>
             </div>

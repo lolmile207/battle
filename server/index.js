@@ -11,9 +11,12 @@ const thinkSessions = new Map(); // sessionId -> bac à sable privé du joueur
 
 const app = express();
 app.use(express.static('public'));
+app.get('/health', (_req, res) => res.sendStatus(200));
 
 const httpServer = createServer(app);
-const io = new Server(httpServer);
+const io = new Server(httpServer, {
+    cors: { origin: process.env.CORS_ORIGIN || '*' }
+});
 
 io.on('connection', (socket) => {
     const sessionId = socket.handshake.auth?.sessionId;
@@ -242,7 +245,12 @@ io.on('connection', (socket) => {
 });
 
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
+
+httpServer.listen(PORT, HOST, () => {
+    console.log(`server démarré sur http://${HOST}:${PORT}`);
+});
 
 httpServer.listen(PORT, () => {
     console.log(`server démarré sur http://localhost:${PORT}`);

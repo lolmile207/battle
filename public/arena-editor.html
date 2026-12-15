@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<style>
+    html.dark-mode { filter: invert(0.92) hue-rotate(180deg); background: #141414; }
+    html.dark-mode img,
+    html.dark-mode [data-player-badge] { filter: invert(1) hue-rotate(180deg); }
+</style>
+<script type="module" src="/js/theme.js"></script>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ARENE.EXE — Éditeur d'arène</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
+
+    <header class="border-b border-black pb-2 mb-6 flex flex-wrap justify-between items-center gap-2">
+        <div>
+            <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES // ÉDITEUR D'ARÈNE</h1>
+            <p class="text-xs text-gray-600">Construction visuelle de cartes pour server/arenas.js</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <button id="btn-theme" type="button" class="border border-black px-3 py-1 text-xs bg-gray-100 hover:bg-black hover:text-white">🌙 Nuit</button>
+            <a href="/" class="border border-black px-3 py-1 text-xs bg-gray-100 hover:bg-black hover:text-white">← Retour au jeu</a>
+        </div>
+    </header>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <!-- Colonne 1 & 2 : Grille d'édition -->
+        <div class="lg:col-span-2 space-y-4">
+            <div class="border border-black p-3 flex flex-wrap justify-between items-center gap-2 bg-gray-50">
+                <div class="flex items-center gap-2">
+                    <label for="size" class="font-bold text-xs">TAILLE :</label>
+                    <select id="size" class="border border-black px-2 py-1 bg-white text-xs"></select>
+                    <span id="dimensions" class="text-xs text-gray-600 ml-2"></span>
+                </div>
+                <button id="clear" type="button" class="border border-black px-3 py-1 text-xs bg-white hover:bg-black hover:text-white">Tout effacer</button>
+            </div>
+
+            <div class="overflow-x-auto pb-2">
+                <div id="board" class="inline-grid border-t border-l border-black select-none"></div>
+            </div>
+
+            <div class="border border-black p-3 bg-gray-50 text-xs space-y-1">
+                <p class="font-bold">RÈGLES & CONVENTIONS :</p>
+                <p>• Clique sur une case pour placer l'élément sélectionné. Utilise l'outil <strong>Vide</strong> pour effacer.</p>
+                <p>• La zone centrale 3×3 est surlignée en jaune pâle (comme en partie).</p>
+                <p>• Il faut au moins <strong>1 spawn</strong> (le coussin de départ du joueur est généré automatiquement sous lui).</p>
+                <p>• Les portes placées démarrent fermées et orientées vers le nord.</p>
+            </div>
+        </div>
+
+        <!-- Colonne 3 : Palette & Export -->
+        <aside class="space-y-4">
+            <div class="border border-black p-3">
+                <p class="font-bold border-b border-black pb-1 mb-3 text-xs">1. ÉLÉMENTS</p>
+                <div id="tools" class="grid grid-cols-2 gap-2">
+                    <button type="button" data-tool="." class="tool border border-black px-2 py-1.5 text-xs flex items-center gap-2 hover:bg-gray-200">
+                        <span class="w-5 h-5 border border-black bg-white inline-block shrink-0"></span>
+                        <span>Vide</span>
+                    </button>
+                    <button type="button" data-tool="S" class="tool border border-black px-2 py-1.5 text-xs flex items-center gap-2 hover:bg-gray-200">
+                        <span class="w-5 h-5 border border-black bg-emerald-600 text-white font-bold text-[9px] flex items-center justify-center shrink-0">SPW</span>
+                        <span>Spawn</span>
+                    </button>
+                    <button type="button" data-tool="#" class="tool border border-black px-2 py-1.5 text-xs flex items-center gap-2 hover:bg-gray-200">
+                        <img src="/assets/wall.png" alt="mur" class="w-5 h-5 border border-black object-cover shrink-0" />
+                        <span>Mur</span>
+                    </button>
+                    <button type="button" data-tool="C" class="tool border border-black px-2 py-1.5 text-xs flex items-center gap-2 hover:bg-gray-200">
+                        <img src="/assets/cushion.png" alt="coussin" class="w-5 h-5 border border-black object-cover shrink-0" />
+                        <span>Coussin</span>
+                    </button>
+                    <button type="button" data-tool="D" class="tool border border-black px-2 py-1.5 text-xs flex items-center gap-2 hover:bg-gray-200">
+                        <img src="/assets/door.png" alt="porte" class="w-5 h-5 border border-black object-contain bg-white shrink-0" />
+                        <span>Porte</span>
+                    </button>
+                    <button type="button" data-tool="T" class="tool border border-black px-2 py-1.5 text-xs flex items-center gap-2 hover:bg-gray-200">
+                        <span class="w-5 h-5 border border-orange-600 bg-orange-200 flex items-center justify-center text-xs shrink-0">💣</span>
+                        <span>TNT</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="border border-black p-3 space-y-2">
+                <p class="font-bold border-b border-black pb-1 mb-2 text-xs">2. EXPORT (ARENA_TEMPLATES)</p>
+                <p class="text-xs text-gray-600">Copie ce bloc dans <code class="bg-gray-100 px-1 border border-gray-300">server/arenas.js</code> avec une clé unique :</p>
+                <input id="mapname" type="text" value="ma_carte" placeholder="nom_de_carte" class="w-full border border-black px-2 py-1 text-xs outline-none" />
+                <textarea id="output" readonly rows="10" class="w-full border border-black bg-gray-50 p-2 text-xs font-mono outline-none"></textarea>
+                <button id="copy" type="button" class="w-full border border-black px-3 py-1.5 bg-black text-white text-xs font-bold hover:bg-gray-800">Copier le bloc</button>
+                <p id="status" class="text-xs font-bold text-emerald-700 min-h-4"></p>
+            </div>
+        </aside>
+
+    </div>
+
+    <script type="module" src="/js/arena-editor.js"></script>
+</body>
+</html>
