@@ -357,6 +357,14 @@ function showTntHoverPreview(gridEl, infoEl, state, x, y, defaultMessage) {
     infoEl.textContent = `Explosion en chaîne : ${effect.detonationCenters.length} TNT · ${destroyedSummary}${playersSummary}.`;
 }
 
+function computeCellSizePx(width, height, sandbox = false) {
+    const maxBoardWidth = sandbox ? Math.min(window.innerWidth * 0.62, 680) : Math.min(window.innerWidth - 580, 740);
+    const maxBoardHeight = window.innerHeight - (sandbox ? 340 : 250);
+    const available = Math.max(320, Math.min(maxBoardWidth > 260 ? maxBoardWidth : window.innerWidth - 48, maxBoardHeight));
+    const rawSize = Math.floor(available / Math.max(width, height));
+    return Math.max(18, Math.min(40, rawSize));
+}
+
 // --- RENDU DE L'ARÈNE ---
 function renderGame(state, { sandbox = false } = {}) {
     if (!sandbox) gameState = state;
@@ -430,7 +438,8 @@ function renderGame(state, { sandbox = false } = {}) {
     const hoverInfoEl = document.getElementById(sandbox ? 'think-arena-hover-info' : 'arena-hover-info');
     const hoverDefaultMessage = 'Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.';
     hoverInfoEl.textContent = hoverDefaultMessage;
-    gridEl.style.gridTemplateColumns = `repeat(${state.width}, 2.5rem)`;
+    const cellPx = computeCellSizePx(state.width, state.height, sandbox);
+    gridEl.style.gridTemplateColumns = `repeat(${state.width}, ${cellPx}px)`;
     gridEl.innerHTML = '';
 
     const midX = Math.floor(state.width / 2);
@@ -443,7 +452,9 @@ function renderGame(state, { sandbox = false } = {}) {
             const isCenterZone = Math.abs(x - midX) <= 1 && Math.abs(y - midY) <= 1;
 
             const cell = document.createElement('div');
-            cell.className = 'w-10 h-10 border-r border-b border-black flex items-center justify-center text-xs cursor-pointer relative overflow-hidden';
+            cell.className = 'border-r border-b border-black flex items-center justify-center text-xs cursor-pointer relative overflow-hidden';
+            cell.style.width = `${cellPx}px`;
+            cell.style.height = `${cellPx}px`;
             cell.dataset.gridX = String(x);
             cell.dataset.gridY = String(y);
             if (isCenterZone) cell.classList.add('bg-amber-50');
@@ -471,7 +482,7 @@ function renderGame(state, { sandbox = false } = {}) {
                     <span class="absolute w-1.5 h-1.5 bg-black rounded-full z-10" style="${hingePos}"></span>
                 `;
             } else if (cellData.type === 'tnt') {
-                cell.innerHTML = '<div class="w-full h-full flex items-center justify-center bg-orange-200 text-xl border border-orange-600" title="Survole pour prévisualiser le souffle et les réactions en chaîne">💣</div>';
+                cell.innerHTML = '<div class="w-full h-full flex items-center justify-center bg-orange-200 style="font-size: ${Math.max(12, Math.floor(cellPx * 0.55))}px;" border border-orange-600" title="Survole pour prévisualiser le souffle et les réactions en chaîne">💣</div>';
                 cell.addEventListener('pointerenter', () => showTntHoverPreview(gridEl, hoverInfoEl, state, x, y, hoverDefaultMessage));
                 cell.addEventListener('pointerleave', () => clearHoverPreview(gridEl, hoverInfoEl, hoverDefaultMessage));
             }
@@ -491,7 +502,7 @@ function renderGame(state, { sandbox = false } = {}) {
 
             if (playerHere) {
                 const badge = document.createElement('div');
-                badge.className = 'absolute inset-1 border border-black flex items-center justify-center font-bold text-[10px] text-white shadow-sm z-30';
+                badge.className = 'absolute inset-1 border border-black flex items-center justify-center font-bold style.fontSize = Math.max(8, Math.floor(cellPx * 0.28))px text-white shadow-sm z-30';
                 badge.dataset.playerBadge = 'true';
                 badge.style.backgroundColor = playerHere.color;
                 badge.textContent = playerHere.pseudo.slice(0, 3).toUpperCase();
@@ -527,3 +538,8 @@ function renderGame(state, { sandbox = false } = {}) {
     logsEl.innerHTML = state.logs.map(log => `<div>${log}</div>`).join('');
     logsEl.scrollTop = logsEl.scrollHeight;
 }
+
+window.addEventListener('resize', () => {
+    if (gameState && !screenGame.classList.contains('hidden')) renderGame(gameState);
+    if (isThinking && thinkState) renderGame(thinkState, { sandbox: true });
+});

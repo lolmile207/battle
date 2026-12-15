@@ -19,34 +19,47 @@ function blank(n) {
     }, () => Array(n).fill('.'))
 }
 
+let isPainting = false;
+window.addEventListener('pointerup', () => { isPainting = false; });
+
 function render() {
-    boardEl.style.gridTemplateColumns = `repeat(${size},max-content)`;
+    const cellPx = Math.max(18, Math.min(40, Math.floor(640 / size)));
+    boardEl.style.gridTemplateColumns = `repeat(${size}, ${cellPx}px)`;
     boardEl.innerHTML = '';
-    document.querySelector('#dimensions').textContent = `${size} × ${size} · ${grid.flat().filter(v=>v==='S').length} spawn(s)`;
+    document.querySelector('#dimensions').textContent = `${size} × ${size} · ${grid.flat().filter(v => v === 'S').length} spawn(s)`;
     const mid = Math.floor(size / 2);
     grid.forEach((row, y) => row.forEach((v, x) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'w-10 h-10 border-r border-b border-black flex items-center justify-center text-xs cursor-pointer relative overflow-hidden';
+        b.className = 'border-r border-b border-black flex items-center justify-center text-xs cursor-pointer relative overflow-hidden';
+        b.style.width = `${cellPx}px`;
+        b.style.height = `${cellPx}px`;
         if (Math.abs(x - mid) <= 1 && Math.abs(y - mid) <= 1) b.classList.add('bg-amber-50');
         b.title = `${x}, ${y} — ${v}`;
 
         if (v === '#') {
-            b.innerHTML = '<img src="/assets/wall.png" alt="mur" class="w-full h-full object-cover" />';
+            b.innerHTML = '<img src="/assets/wall.png" alt="mur" class="w-full h-full object-cover pointer-events-none" />';
         } else if (v === 'C') {
-            b.innerHTML = '<img src="/assets/cushion.png" alt="coussin" class="w-full h-full object-cover" />';
+            b.innerHTML = '<img src="/assets/cushion.png" alt="coussin" class="w-full h-full object-cover pointer-events-none" />';
         } else if (v === 'D') {
-            b.innerHTML = '<img src="/assets/door.png" alt="porte" class="w-full h-full object-contain" /><span class="absolute w-1.5 h-1.5 bg-black rounded-full z-10" style="top: 2px; right: 2px;"></span>';
+            b.innerHTML = '<img src="/assets/door.png" alt="porte" class="w-full h-full object-contain pointer-events-none" /><span class="absolute w-1.5 h-1.5 bg-black rounded-full z-10 pointer-events-none" style="top: 2px; right: 2px;"></span>';
         } else if (v === 'T') {
-            b.innerHTML = '<div class="w-full h-full flex items-center justify-center bg-orange-200 text-xl border border-orange-600">💣</div>';
+            b.innerHTML = `<div class="w-full h-full flex items-center justify-center bg-orange-200 border border-orange-600 pointer-events-none" style="font-size: ${Math.max(11, Math.floor(cellPx * 0.55))}px;">💣</div>`;
         } else if (v === 'S') {
-            b.innerHTML = '<div class="absolute inset-1 border border-black flex items-center justify-center font-bold text-[10px] text-white bg-emerald-600">SPW</div>';
+            b.innerHTML = `<div class="absolute inset-0.5 border border-black flex items-center justify-center font-bold text-white bg-emerald-600 pointer-events-none" style="font-size: ${Math.max(8, Math.floor(cellPx * 0.26))}px;">SPW</div>`;
         }
 
-        b.onclick = () => { grid[y][x] = tool; render(); };
+        const applyTool = () => {
+            if (grid[y][x] !== tool) {
+                grid[y][x] = tool;
+                render();
+            }
+        };
+        b.onpointerdown = (e) => { e.preventDefault(); isPainting = true; applyTool(); };
+        b.onpointerenter = () => { if (isPainting) applyTool(); };
         boardEl.append(b);
     }));
-    updateExport()
+    updateExport();
 }
 
 function updateExport() {

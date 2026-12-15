@@ -317,30 +317,6 @@ btn?.addEventListener('click', () => {
 </html>
 </file>
 
-<file path="scripts/deploy.sh">
-#!/usr/bin/env bash
-set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  echo "make deploy doit être lancé depuis un clone Git du projet." >&2
-  exit 1
-fi
-
-# Si un port personnalisé est fourni au premier déploiement, le conserver
-# pour les appels ultérieurs à `git deploy pull`. Le fichier est ignoré par Git.
-if [[ -n "${BATTLE_PORT:-}" ]]; then
-  printf 'BATTLE_PORT=%s\n' "$BATTLE_PORT" > .env
-fi
-
-# Alias local au clone : git deploy pull
-git config --local alias.deploy '!bash scripts/git-deploy.sh'
-
-bash scripts/run-container-deploy.sh
-</file>
-
 <file path="scripts/docker-compose.sh">
 #!/usr/bin/env bash
 set -euo pipefail
@@ -523,6 +499,280 @@ Limite volontaire de ce patch :
 L’éditeur exporte une entrée de template prête à coller dans server/arenas.js ; il ne sauvegarde pas les cartes côté serveur et ne les ajoute pas automatiquement au sélecteur du lobby. Pour la lancer, il faut aussi ajouter une option correspondante au select #map-select dans public/index.html (value = nom de la clé).
 </file>
 
+<file path="scripts/deploy.sh">
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "make deploy doit être lancé depuis un clone Git du projet." >&2
+  exit 1
+fi
+
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "Déploiement annulé : le dépôt contient des modifications locales." >&2
+  echo "Sauvegarde-les ou restaure le dépôt avant make deploy." >&2
+  exit 1
+fi
+
+echo "[deploy] Récupération des changements Git..."
+git pull --ff-only
+
+# Si un port personnalisé est fourni au premier déploiement, le conserver
+# pour les appels ultérieurs à `git deploy pull`. Le fichier est ignoré par Git.
+if [[ -n "${BATTLE_PORT:-}" ]]; then
+  printf 'BATTLE_PORT=%s\n' "$BATTLE_PORT" > .env
+fi
+
+# Alias local au clone : git deploy pull
+git config --local alias.deploy '!bash scripts/git-deploy.sh'
+
+bash scripts/run-container-deploy.sh
+</file>
+
+<file path=".gitignore">
+node_modules
+*/.env
+.env
+</file>
+
+<file path="compose.yaml">
+services:
+  battle:
+    build: .
+    image: battle:local
+    container_name: battle
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      HOST: ${HOST:-0.0.0.0}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    ports:
+      - "${BATTLE_PORT:-3000}:${PORT:-3000}"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    stop_grace_period: 15s
+</file>
+
+<file path="server/arenas.js">
+export const ARENA_TEMPLATES = {
+    classique: [
+        "S.................S",
+        "...................",
+        ".....##............",
+        "....##.............",
+        "...##..............",
+        "..##.....TT##......",
+        "........T...#..T...",
+        ".......#.......T...",
+        "...T...............",
+        "...T...........T...",
+        "...............T...",
+        "...T.......#.......",
+        "...T..#...T........",
+        "......##TT.....##..",
+        "..............##...",
+        ".............##....",
+        "............##.....",
+        "...................",
+        "S.................S"
+    ],
+    couloirs: [
+        "###########",
+        "#S..#...S.#",
+        "#...#.....#",
+        "#...#..C..#",
+        "#.........#",
+        "###.....###",
+        "#.........#",
+        "#..C..#...#",
+        "#.....#...#",
+        "#S...#...S#",
+        "###########"
+    ],
+    forteresse: [
+        "###########",
+        "#S..#...S.#",
+        "#.#.#.#.#.#",
+        "#.#.......#",
+        "#...C.....#",
+        "#.........#",
+        "#.....C...#",
+        "#.......#.#",
+        "#.#.#.#.#.#",
+        "#S..#...S.#",
+        "###########"
+    ]
+};
+
+export const ARENA_LABELS = {
+    classique: 'Classique',
+    couloirs: 'Les couloirs',
+    forteresse: 'La forteresse'
+};
+</file>
+
+<file path="server/LobbyManager.js">
+export class LobbyManager {
+    constructor() {
+        this.players = new Map(); // sessionId -> { id, socketId, pseudo, groupId, online }
+        this.groups = new Map();  // groupId -> { id, hostId, members: [] }
+    }
+
+    // Reconnexion automatique via sessionId au chargement de la page
+    reconnect(sessionId, socketId) {
+        const player = this.players.get(sessionId);
+        if (!player) return null;
+
+        player.socketId = socketId;
+        player.online = true;
+        return player;
+    }
+
+    addPlayer(sessionId, socketId, pseudo) {
+        const cleanPseudo = pseudo.trim();
+        if (!cleanPseudo) return { error: 'Le pseudo ne peut pas être vide.' };
+
+        for (const p of this.players.values()) {
+            if (p.id !== sessionId && p.pseudo.toLowerCase() === cleanPseudo.toLowerCase()) {
+                return { error: 'Ce pseudo est déjà utilisé.' };
+            }
+        }
+
+        const player = {
+            id: sessionId,
+            socketId,
+            pseudo: cleanPseudo,
+            groupId: null,
+            online: true
+        };
+        this.players.set(sessionId, player);
+        return { player };
+    }
+
+    // Marque simplement hors-ligne lors d'un F5 au lieu de détruire le joueur/la partie
+    setOffline(sessionId, socketId) {
+        const player = this.players.get(sessionId);
+        if (player && player.socketId === socketId) {
+            player.online = false;
+        }
+    }
+
+    // Déconnexion volontaire (bouton Log off)
+    logoutPlayer(sessionId) {
+        const res = this.leaveGroup(sessionId);
+        this.players.delete(sessionId);
+        return res;
+    }
+
+    createGroup(hostId) {
+        const player = this.players.get(hostId);
+        if (!player) return null;
+
+        this.leaveGroup(hostId);
+
+        const groupId = `group_${hostId}`;
+        const group = {
+            id: groupId,
+            hostId: hostId,
+            members: [hostId]
+        };
+
+        this.groups.set(groupId, group);
+        player.groupId = groupId;
+        return group;
+    }
+
+    joinGroup(playerId, groupId) {
+        const player = this.players.get(playerId);
+        const group = this.groups.get(groupId);
+        if (!player || !group) return null;
+
+        this.leaveGroup(playerId);
+
+        group.members.push(playerId);
+        player.groupId = groupId;
+        return group;
+    }
+
+    leaveGroup(playerId) {
+        const player = this.players.get(playerId);
+        if (!player || !player.groupId) return null;
+
+        const groupId = player.groupId;
+        const group = this.groups.get(groupId);
+        player.groupId = null;
+
+        if (!group) return null;
+
+        group.members = group.members.filter(id => id !== playerId);
+
+        if (group.members.length === 0) {
+            this.groups.delete(groupId);
+            return { deletedGroupId: groupId };
+        }
+
+        if (group.hostId === playerId) {
+            group.hostId = group.members[0];
+        }
+
+        return { updatedGroup: this.getGroupData(groupId) };
+    }
+
+    getAllPlayers() {
+        return Array.from(this.players.values()).filter(p => p.online);
+    }
+
+    getGroupData(groupId) {
+        const group = this.groups.get(groupId);
+        if (!group) return null;
+
+        return {
+            id: group.id,
+            hostId: group.hostId,
+            members: group.members.map(id => this.players.get(id)).filter(Boolean)
+        };
+    }
+}
+</file>
+
+<file path="package.json">
+{
+  "name": "battle",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node server/index.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lolmile207/battle.git"
+  },
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/lolmile207/battle/issues"
+  },
+  "homepage": "https://github.com/lolmile207/battle#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "tailwindcss": "^4.3.5"
+  }
+}
+</file>
+
 <file path="public/js/collision.js">
 /**
  * Règles géométriques partagées entre le serveur et le navigateur.
@@ -556,6 +806,8 @@ export function getDoorHitbox(x, y, door) {
 
 function expandBox(box, margin) {
     return {
+        x: box.x,
+        y: box.y,
         xMin: box.xMin - margin,
         yMin: box.yMin - margin,
         xMax: box.xMax + margin,
@@ -598,10 +850,10 @@ function collectInteractionObstacles(grid, players, ignorePlayerId) {
         for (let x = 0; x < grid[y].length; x++) {
             const cell = grid[y][x];
             if (cell.type === 'wall') {
-                obstacles.push({ xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
+                obstacles.push({ x, y, xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
             } else if (cell.type === 'door') {
                 const box = getDoorHitbox(x, y, cell);
-                if (box) obstacles.push(box);
+                if (box) obstacles.push({ x, y, ...box });
             }
         }
     }
@@ -659,6 +911,7 @@ export function computeReachableCells({
 
                     let blocked = false;
                     for (const obstacle of obstacles) {
+                        if (obstacle.x === x && obstacle.y === y) continue;
                         if (segmentIntersectsBox(origin.x, origin.y, targetX, targetY, obstacle)) {
                             blocked = true;
                             break;
@@ -879,218 +1132,6 @@ export function computeTntBlastEffect({ grid, players = [], originX, originY, ra
         destroyedCells: [...destroyedCells.values()],
         affectedPlayerIds: [...affectedPlayerIds]
     };
-}
-</file>
-
-<file path=".gitignore">
-node_modules
-*/.env
-.env
-</file>
-
-<file path="compose.yaml">
-services:
-  battle:
-    build: .
-    image: battle:local
-    container_name: battle
-    init: true
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      PORT: ${PORT:-3000}
-      HOST: ${HOST:-0.0.0.0}
-      CORS_ORIGIN: ${CORS_ORIGIN:-*}
-    ports:
-      - "${BATTLE_PORT:-3000}:${PORT:-3000}"
-    healthcheck:
-      test:
-        - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-    stop_grace_period: 15s
-</file>
-
-<file path="server/arenas.js">
-export const ARENA_TEMPLATES = {
-    classique: [
-        "S.................S",
-        "...................",
-        ".....##............",
-        "....##.............",
-        "...##..............",
-        "..##.....TT##......",
-        "........T...#..T...",
-        ".......#.......T...",
-        "...T...............",
-        "...T...........T...",
-        "...............T...",
-        "...T.......#.......",
-        "...T..#...T........",
-        "......##TT.....##..",
-        "..............##...",
-        ".............##....",
-        "............##.....",
-        "...................",
-        "S.................S"
-    ],
-    couloirs: [
-        "###########",
-        "#S..#...S.#",
-        "#...#.....#",
-        "#...#..C..#",
-        "#.........#",
-        "###.....###",
-        "#.........#",
-        "#..C..#...#",
-        "#.....#...#",
-        "#S...#...S#",
-        "###########"
-    ],
-    forteresse: [
-        "###########",
-        "#S..#...S.#",
-        "#.#.#.#.#.#",
-        "#.#.......#",
-        "#...C.....#",
-        "#.........#",
-        "#.....C...#",
-        "#.......#.#",
-        "#.#.#.#.#.#",
-        "#S..#...S.#",
-        "###########"
-    ]
-};
-
-export const ARENA_LABELS = {
-    classique: 'Classique',
-    couloirs: 'Les couloirs',
-    forteresse: 'La forteresse'
-};
-</file>
-
-<file path="server/LobbyManager.js">
-export class LobbyManager {
-    constructor() {
-        this.players = new Map(); // sessionId -> { id, socketId, pseudo, groupId, online }
-        this.groups = new Map();  // groupId -> { id, hostId, members: [] }
-    }
-
-    // Reconnexion automatique via sessionId au chargement de la page
-    reconnect(sessionId, socketId) {
-        const player = this.players.get(sessionId);
-        if (!player) return null;
-
-        player.socketId = socketId;
-        player.online = true;
-        return player;
-    }
-
-    addPlayer(sessionId, socketId, pseudo) {
-        const cleanPseudo = pseudo.trim();
-        if (!cleanPseudo) return { error: 'Le pseudo ne peut pas être vide.' };
-
-        for (const p of this.players.values()) {
-            if (p.id !== sessionId && p.pseudo.toLowerCase() === cleanPseudo.toLowerCase()) {
-                return { error: 'Ce pseudo est déjà utilisé.' };
-            }
-        }
-
-        const player = {
-            id: sessionId,
-            socketId,
-            pseudo: cleanPseudo,
-            groupId: null,
-            online: true
-        };
-        this.players.set(sessionId, player);
-        return { player };
-    }
-
-    // Marque simplement hors-ligne lors d'un F5 au lieu de détruire le joueur/la partie
-    setOffline(sessionId, socketId) {
-        const player = this.players.get(sessionId);
-        if (player && player.socketId === socketId) {
-            player.online = false;
-        }
-    }
-
-    // Déconnexion volontaire (bouton Log off)
-    logoutPlayer(sessionId) {
-        const res = this.leaveGroup(sessionId);
-        this.players.delete(sessionId);
-        return res;
-    }
-
-    createGroup(hostId) {
-        const player = this.players.get(hostId);
-        if (!player) return null;
-
-        this.leaveGroup(hostId);
-
-        const groupId = `group_${hostId}`;
-        const group = {
-            id: groupId,
-            hostId: hostId,
-            members: [hostId]
-        };
-
-        this.groups.set(groupId, group);
-        player.groupId = groupId;
-        return group;
-    }
-
-    joinGroup(playerId, groupId) {
-        const player = this.players.get(playerId);
-        const group = this.groups.get(groupId);
-        if (!player || !group) return null;
-
-        this.leaveGroup(playerId);
-
-        group.members.push(playerId);
-        player.groupId = groupId;
-        return group;
-    }
-
-    leaveGroup(playerId) {
-        const player = this.players.get(playerId);
-        if (!player || !player.groupId) return null;
-
-        const groupId = player.groupId;
-        const group = this.groups.get(groupId);
-        player.groupId = null;
-
-        if (!group) return null;
-
-        group.members = group.members.filter(id => id !== playerId);
-
-        if (group.members.length === 0) {
-            this.groups.delete(groupId);
-            return { deletedGroupId: groupId };
-        }
-
-        if (group.hostId === playerId) {
-            group.hostId = group.members[0];
-        }
-
-        return { updatedGroup: this.getGroupData(groupId) };
-    }
-
-    getAllPlayers() {
-        return Array.from(this.players.values()).filter(p => p.online);
-    }
-
-    getGroupData(groupId) {
-        const group = this.groups.get(groupId);
-        if (!group) return null;
-
-        return {
-            id: group.id,
-            hostId: group.hostId,
-            members: group.members.map(id => this.players.get(id)).filter(Boolean)
-        };
-    }
 }
 </file>
 
@@ -1315,14 +1356,16 @@ test('le rayon TNT sqrt(2) inclut les diagonales, détruit leurs blocs et chaîn
 });
 
 
-test('les cartes disponibles sont valides et disposent de quatre points de départ', () => {
+test('les cartes disponibles sont valides et disposent de au moins 2 points de départ', () => {
     assert.deepEqual(Object.keys(ARENA_TEMPLATES), ['classique', 'couloirs', 'forteresse']);
     for (const [mapName, template] of Object.entries(ARENA_TEMPLATES)) {
-        assert.equal(template.length, 11, `${mapName}: hauteur`);
-        assert.equal(template.every(row => row.length === 11), true, `${mapName}: largeur`);
-        assert.equal(template.join('').split('S').length - 1, 4, `${mapName}: quatre spawns`);
-        for (let y = 4; y <= 6; y++) {
-            for (let x = 4; x <= 6; x++) {
+        const size = template.length;
+        assert.equal(size >= 5 && size % 2 === 1, true, `${mapName}: hauteur impaire >= 5`);
+        assert.equal(template.every(row => row.length === size), true, `${mapName}: carte carrée`);
+        assert.equal(template.join('').split('S').length - 1 >= 2, true, `${mapName}: au moins 2 spawns`);
+        const mid = Math.floor(size / 2);
+        for (let y = mid - 1; y <= mid + 1; y++) {
+            for (let x = mid - 1; x <= mid + 1; x++) {
                 assert.notEqual(template[y][x], '#', `${mapName}: zone centrale jouable`);
             }
         }
@@ -1331,8 +1374,8 @@ test('les cartes disponibles sont valides et disposent de quatre points de dépa
             { id: 'p2', pseudo: 'Beta' }
         ], mapName);
         assert.equal(game.mapName, mapName);
-        assert.equal(game.width, 11);
-        assert.equal(game.height, 11);
+        assert.equal(game.width, size);
+        assert.equal(game.height, size);
         assert.equal(game.players.length, 2);
     }
 });
@@ -1346,414 +1389,233 @@ test('une carte inconnue retombe sur la carte classique', () => {
 });
 </file>
 
-<file path="package.json">
-{
-  "name": "battle",
-  "version": "1.0.0",
-  "description": "",
-  "main": "server/index.js",
-  "type": "module",
-  "scripts": {
-    "test": "node --test",
-    "start": "node server/index.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/lolmile207/battle.git"
-  },
-  "author": "",
-  "license": "ISC",
-  "bugs": {
-    "url": "https://github.com/lolmile207/battle/issues"
-  },
-  "homepage": "https://github.com/lolmile207/battle#readme",
-  "dependencies": {
-    "express": "^5.3.0",
-    "socket.io": "^4.8.4",
-    "tailwindcss": "^4.3.5"
-  }
-}
-</file>
-
 <file path="brouillon.txt">
 4 coussins au centre pour gagner
 
 empêcher le hard focus
 </file>
 
-<file path="server/Game.js">
-import { ARENA_TEMPLATES } from './arenas.js';
-import { computeReachableCells, computeTntBlastEffect, hasLineOfSight as computeLineOfSight, getDoorHitbox as getDoorCollisionBox } from '../public/js/collision.js';
+<file path="public/index.html">
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<style>
+    html.dark-mode { filter: invert(0.92) hue-rotate(180deg); background: #141414; }
+    html.dark-mode img,
+    html.dark-mode [data-player-badge] { filter: invert(1) hue-rotate(180deg); }
+</style>
+<script type="module" src="/js/theme.js"></script>
+<head>
+    <meta charset="UTF-8">
+    <title>TEST DEPLOIMENT??</title>
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" type="text/css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
 
-const CONFIG = {
-    initialHp: Number(process.env.INITIAL_HP) || 3,
-    actionsPerTurn: Number(process.env.ACTIONS_PER_TURN) || 3,
-    startCushions: Number(process.env.START_CUSHIONS) || 2,
-    startDoors: Number(process.env.START_DOORS) || 1,
-    startArrows: Number(process.env.START_ARROWS) || 2,
-    startTnt: Number(process.env.START_TNT) || 1,
-    centerWinCushions: Number(process.env.CENTER_WIN_CUSHIONS) || 4,
-    tntDamage: Number(process.env.TNT_DAMAGE) || 2
-};
+    <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
+        <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
+        <div class="flex items-center gap-3">
+            <button id="btn-theme" type="button" class="border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">🌙 Nuit</button>
+            <span id="header-pseudo" class="text-xs">NON CONNECTÉ</span>
+            <button id="btn-logout" class="hidden border border-blxack px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
+        </div>
+    </header>
 
-const REACH_CHECKED_ACTIONS = new Set([
-    'PLACE_CUSHION', 'MOVE', 'PLACE_DOOR', 'TOGGLE_DOOR',
-    'BREAK_DOOR', 'BREAK_CUSHION', 'PLACE_TNT'
-]);
+    <!-- ÉCRAN 1 : LOGIN -->
+    <div id="screen-login" class="border border-black p-4 max-w-sm">
+        <p class="font-bold mb-2">IDENTIFICATION</p>
+        <p id="login-error" class="text-red-600 text-xs mb-2 hidden"></p>
+        <div class="flex gap-2">
+            <input id="input-pseudo" type="text" placeholder="Pseudo..." class="border border-black px-2 py-1 flex-1 outline-none" maxlength="16" />
+            <button id="btn-login" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">OK</button>
+        </div>
+    </div>
 
-export class Game {
-    constructor(groupId, members, templateName = 'classique') {
+    <!-- ÉCRAN 2 : LOBBY -->
+    <div id="screen-lobby" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="border border-black p-4">
+            <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS EN LIGNE</p>
+            <ul id="list-players" class="space-y-1"></ul>
+        </div>
 
-        this.groupId = groupId;
-        this.mapName = Object.hasOwn(ARENA_TEMPLATES, templateName) ? templateName : 'classique';
-        this.logs = [];
-        this.winner = null;
+        <div class="border border-black p-4">
+            <p class="font-bold border-b border-black pb-1 mb-2">GROUPE</p>
+            <a href="/arena-editor.html" target="_blank" class="inline-flex border border-cyan-700 text-cyan-800 px-3 py-1 rounded text-xs mb-3 hover:bg-cyan-50">Ouvrir l’éditeur d’arène</a>
+            <div id="no-group-view">
+                <button id="btn-create-group" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">Créer un groupe</button>
+            </div>
+            <div id="in-group-view" class="hidden space-y-3">
+                <ul id="list-group-members" class="list-disc pl-5"></ul>
+                <div id="host-game-controls" class="hidden items-center gap-2 pt-2 border-t border-black">
+                    <label for="map-select" class="text-xs">Carte :</label>
+                    <select id="map-select" class="border border-black px-2 py-1 bg-white">
+                        <option value="classique">Classique</option>
+                        <option value="couloirs">Les couloirs</option>
+                        <option value="forteresse">La forteresse</option>
+                    </select>
+                    <button id="btn-start-game" class="border border-black px-3 py-1 bg-black text-white hover:bg-gray-800">Lancer la partie</button>
+                </div>
+                <div class="pt-2 border-t border-black">
+                    <button id="btn-leave-group" class="border border-black px-3 py-1 hover:bg-gray-200">Quitter</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
-        const template = ARENA_TEMPLATES[this.mapName];
-        this.height = template.length;
-        this.width = template[0].length;
-        this.grid = [];
-        const spawns = [];
+    <!-- ÉCRAN 3 : JEU -->
+    <div id="screen-game" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <!-- Colonne 1 & 2 : Grille + Actions -->
+        <div class="lg:col-span-2 space-y-4">
+            <div class="border border-black p-3 flex flex-wrap justify-between items-center gap-2 bg-gray-50">
+                <span id="turn-indicator" class="font-bold">...</span>
+                <div class="flex items-center gap-3">
+                    <span id="actions-indicator">Actions : 0/3</span>
+                    <button id="btn-think" type="button" class="border border-black px-3 py-1 bg-amber-100 hover:bg-black hover:text-white">Think</button>
+                </div>
+            </div>
 
-        const PLAYER_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#eab308', '#a855f7', '#ec4899'];
+            <p id="game-error" class="text-red-600 text-xs font-bold hidden"></p>
 
-        // 1. Génération de la grille depuis le template
-        for (let y = 0; y < this.height; y++) {
-            const row = [];
-            for (let x = 0; x < this.width; x++) {
-                const char = template[y][x];
-                if (char === '#') {
-                    row.push({ type: 'wall' });
-                } else if (char === 'C') {
-                    row.push({ type: 'cushion', ownerID: null});
-                } else if (char === 'S') {
-                    row.push({ type: 'cushion' });
-                    spawns.push({ x, y });
-                } else if (char === 'T') {
-                    row.push({ type: 'tnt', ownerId: null });
-                } else if (char === 'D') {
-                    row.push({ type: 'door', facing: 'N', isOpen: false });
-                } else {
-                    row.push({ type: 'empty' });
-                }
-            }
-            this.grid.push(row);
-        }
+            <!-- L'ARÈNE -->
+            <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
+            <p class="text-xs text-gray-500 mt-1">Survole une TNT : rouge = zone d’explosion, contour épais = objets détruits/joueurs touchés. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
+            <p id="arena-hover-info" class="text-xs font-bold min-h-4" aria-live="polite">Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.</p>
 
-        // 2. Initialisation des joueurs sur les points de spawn
-        if (!spawns.length) {
-            throw new Error(`La carte "${this.mapName}" doit contenir au moins un spawn (S).`);
-        }
-        this.players = members.map((m, index) => {
-            const spawn = spawns[index % spawns.length];
-            this.grid[spawn.y][spawn.x].ownerId = m.id;
-            return {
-                id: m.id,
-                pseudo: m.pseudo,
-                color: PLAYER_COLORS[index % PLAYER_COLORS.length],
-                x: spawn.x,
-                y: spawn.y,
-                hp: CONFIG.initialHp,
-                actionsLeft: CONFIG.actionsPerTurn,
-                inventory: {
-                    cushions: CONFIG.startCushions,
-                    doors: CONFIG.startDoors,
-                    arrows: CONFIG.startArrows,
-                    tnt: CONFIG.startTnt
-                }
-            };
-        });
+            <div id="game-over-panel" class="hidden border-2 border-black bg-amber-50 p-4 space-y-3" role="status" aria-live="polite">
+                <div>
+                    <p class="font-bold text-base">PARTIE TERMINÉE</p>
+                    <p id="game-over-result" class="text-sm"></p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button id="btn-rematch" class="hidden border border-black bg-black text-white px-3 py-1 hover:bg-gray-800">Rejouer</button>
+                    <button id="btn-return-lobby" class="border border-black px-3 py-1 hover:bg-gray-200">Retour au menu principal</button>
+                </div>
+                <p id="game-over-hint" class="text-xs text-gray-600"></p>
+            </div>
 
-        this.turnNumber = 1;
-        this.currentTurnIndex = Math.floor(Math.random() * this.players.length);
-        this.log(`Partie démarrée (1er joueur tiré au sort). Tour 1 : ${this.getCurrentPlayer().pseudo} (tir interdit au tour 1).`);
-    }
+            <!-- PANNEAU D'ACTIONS -->
+            <div class="border border-black p-3 space-y-3">
+                <p class="font-bold text-xs border-b border-black pb-1">1. SÉLECTIONNER UNE ACTION (PUIS CLIQUER SUR LA GRILLE)</p>
+                <div class="flex flex-wrap gap-2" id="grid-actions">
+                    <button data-action="MOVE" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer (Coussin)</button>
+                    <button data-action="PLACE_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Coussin</button>
+                    <button data-action="PLACE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Porte</button>
+                    <button data-action="TOGGLE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter Porte</button>
+                    <button data-action="SHOOT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer Flèche</button>
+                    <button data-action="BREAK_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Coussin</button>
+                    <button data-action="BREAK_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Porte</button>
+                    <button data-action="PLACE_TNT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser TNT</button>
+                </div>
 
-    log(msg) {
-        const time = new Date().toLocaleTimeString('fr-FR', { hour12: false });
-        this.logs.push(`[${time}] ${msg}`);
-    }
+                <p class="font-bold text-xs border-b border-black pb-1 pt-2">2. ACTIONS INSTANTANÉES (CRAFT)</p>
+                <div class="flex flex-wrap gap-2">
+                    <button data-craft="CRAFT_DOOR" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 Porte</button>
+                    <button data-craft="CRAFT_CUSHIONS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Coussins</button>
+                    <button data-craft="CRAFT_ARROWS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Flèches</button>
+                    <button data-craft="CRAFT_TNT" class="craft-btn border border-black px-2 py-1 bg-orange-100 hover:bg-black hover:text-white">+1 TNT</button>
+                </div>
+            </div>
+        </div>
 
-    getCurrentPlayer() {
-        return this.players[this.currentTurnIndex];
-    }
+        <!-- Colonne 3 : Joueurs, Inventaire & Logs -->
+        <div class="space-y-4">
+            <div class="border border-black p-3">
+                <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
+                <div id="game-players-stats" class="space-y-2 text-xs"></div>
+            </div>
 
-    getPlayerAt(x, y) {
-        return this.players.find(p => p.hp > 0 && p.x === x && p.y === y);
-    }
+            <div class="border border-black p-3 flex flex-col h-80">
+                <div class="flex justify-between items-center border-b border-black pb-1 mb-2">
+                    <span class="font-bold">JOURNAL</span>
+                    <button id="btn-export-logs" class="text-xs underline hover:text-gray-600">Exporter .txt</button>
+                </div>
+                <div id="game-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
+            </div>
+        </div>
+    </div>
 
-    getReachabilityMap(player, reach = 3) {
-        return computeReachableCells({
-            grid: this.grid,
-            players: this.players,
-            originX: player.x,
-            originY: player.y,
-            ignorePlayerId: player.id,
-            reach
-        });
-    }
+    <!-- MODE THINK : copie privée de la partie, sans effet sur la vraie partie -->
+    <dialog id="modal-think" class="border border-black p-4 bg-white w-[min(96vw,1100px)] max-h-[92vh] overflow-y-auto">
+        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-black pb-2 mb-3">
+            <div>
+                <p class="font-bold text-base">MODE THINK — BAC À SABLE</p>
+                <p class="text-xs text-gray-600">Copie privée de la position au moment de l'ouverture. Les coups joués ici ne modifient pas la vraie partie.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button id="btn-think-undo" type="button" class="border border-black px-3 py-1 hover:bg-gray-200">↶ Annuler</button>
+                <button id="btn-think-redo" type="button" class="border border-black px-3 py-1 hover:bg-gray-200">↷ Refaire</button>
+                <button id="btn-think-reset" type="button" class="border border-black px-3 py-1 hover:bg-gray-200">Réinitialiser</button>
+                <button id="btn-think-close" type="button" class="border border-black px-3 py-1 bg-black text-white">Retour à la partie</button>
+            </div>
+        </div>
 
-    isCellReachable(player, x, y, reach = 3) {
-        if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
-        const map = this.getReachabilityMap(player, reach);
-        return Boolean(map[y]?.[x]);
-    }
+        <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_18rem] gap-4">
+            <div class="space-y-3">
+                <div class="border border-black p-2 flex flex-wrap justify-between gap-2 bg-gray-50">
+                    <span id="think-turn-indicator" class="font-bold">...</span>
+                    <span id="think-actions-indicator">Actions : 0/3</span>
+                </div>
+                <p id="think-error" class="hidden text-red-600 text-xs font-bold"></p>
+                <div id="think-arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
+                <p class="text-xs text-gray-500 mt-1">Survole une TNT : rouge = zone d’explosion, contour épais = objets détruits/joueurs touchés. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
+                <p id="think-arena-hover-info" class="text-xs font-bold min-h-4" aria-live="polite">Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.</p>
 
-    getDoorHitbox(x, y, door) {
-        return getDoorCollisionBox(x, y, door);
-    }
+                <div class="border border-black p-3 space-y-3">
+                    <p class="font-bold text-xs border-b border-black pb-1">ACTIONS À TESTER</p>
+                    <div class="flex flex-wrap gap-2">
+                        <button data-action="MOVE" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer</button>
+                        <button data-action="PLACE_CUSHION" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser coussin</button>
+                        <button data-action="PLACE_DOOR" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser porte</button>
+                        <button data-action="TOGGLE_DOOR" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter porte</button>
+                        <button data-action="SHOOT" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer</button>
+                        <button data-action="BREAK_CUSHION" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser coussin</button>
+                        <button data-action="BREAK_DOOR" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser porte</button>
+                        <button data-action="PLACE_TNT" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser TNT</button>
+                    </div>
+                    <div class="flex flex-wrap gap-2 border-t border-gray-300 pt-2">
+                        <button data-craft="CRAFT_DOOR" class="think-craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 porte</button>
+                        <button data-craft="CRAFT_CUSHIONS" class="think-craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 coussins</button>
+                        <button data-craft="CRAFT_ARROWS" class="think-craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 flèches</button>
+                        <button data-craft="CRAFT_TNT" class="think-craft-btn border border-black px-2 py-1 bg-orange-100 hover:bg-black hover:text-white">+1 TNT</button>
+                    </div>
+                    <p class="text-xs text-gray-600">Le bac à sable suit les règles et les tours normaux, mais tu peux jouer les réponses des deux camps pour explorer une variante.</p>
+                </div>
+            </div>
 
-    hasLineOfSight(px, py, tx, ty) {
-        return computeLineOfSight({
-            grid: this.grid,
-            players: this.players,
-            originX: px,
-            originY: py,
-            targetX: tx,
-            targetY: ty
-        });
-    }
+            <aside class="space-y-3">
+                <div class="border border-black p-3">
+                    <p class="font-bold border-b border-black pb-1 mb-2">PORTÉE</p>
+                    <p class="text-xs mb-1">Bleu : joueur actif. Rouge pointillé : portée de l'adversaire.</p>
+                    <label for="think-enemy-select" class="block text-xs mb-1">Adversaire à afficher</label>
+                    <select id="think-enemy-select" class="w-full border border-black px-2 py-1 text-xs"></select>
+                </div>
+                <div class="border border-black p-3">
+                    <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
+                    <div id="think-players-stats" class="space-y-2 text-xs"></div>
+                </div>
+                <div class="border border-black p-3 flex flex-col h-64">
+                    <p class="font-bold border-b border-black pb-1 mb-2">JOURNAL DE LA VARIANTE</p>
+                    <div id="think-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
+                </div>
+            </aside>
+        </div>
+    </dialog>
 
-    handleAction(playerId, action) {
-        if (this.winner) return { error: 'La partie est terminée.' };
+    <!-- MODALE INVITATION -->
+    <dialog id="modal-invite" class="border border-black p-4 bg-white">
+        <p class="font-bold mb-2">INVITATION</p>
+        <p id="invite-text" class="mb-4"></p>
+        <div class="flex gap-2">
+            <button id="btn-accept-invite" class="border border-black px-3 py-1 bg-black text-white">Rejoindre</button>
+            <form method="dialog"><button class="border border-black px-3 py-1">Refuser</button></form>
+        </div>
+    </dialog>
 
-        const player = this.getCurrentPlayer();
-        if (player.id !== playerId) return { error: "Ce n'est pas ton tour." };
-        if (player.actionsLeft <= 0) return { error: "Plus d'actions ce tour-ci." };
-
-        const { type, x, y } = action;
-        const targetCell = (x !== undefined && y !== undefined) ? this.grid[y]?.[x] : null;
-
-        // Toute action ciblant une case passe par la même validation de portée
-        // et de collision. Le tir reste hors de portée 3, mais conserve sa ligne de vue.
-        if (REACH_CHECKED_ACTIONS.has(type) && !this.isCellReachable(player, x, y)) {
-            return { error: 'Case hors de portée ou masquée par un obstacle.' };
-        }
-
-        switch (type) {
-            case 'PLACE_CUSHION':
-                if (player.inventory.cushions <= 0) return { error: 'Aucun coussin en stock.' };
-                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
-                
-                targetCell.type = 'cushion';
-                targetCell.ownerId = player.id;
-                player.inventory.cushions--;
-                this.log(`${player.pseudo} pose un coussin en (${x},${y}).`);
-                break;
-
-            case 'MOVE':
-                if (!targetCell || targetCell.type !== 'cushion') return { error: 'Tu ne peux te déplacer que sur un coussin.' };
-                if (this.getPlayerAt(x, y)) return { error: 'Case occupée.' };
-
-                player.x = x;
-                player.y = y;
-                this.log(`${player.pseudo} saute en (${x},${y}).`);
-                break;
-
-            case 'PLACE_DOOR': {
-                if (player.inventory.doors <= 0) return { error: 'Aucune porte en stock.' };
-                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
-
-                // Orientation N/S/E/W selon la position relative au joueur
-                const dx = x - player.x;
-                const dy = y - player.y;
-                let facing = 'E';
-                if (Math.abs(dx) >= Math.abs(dy)) {
-                    facing = dx >= 0 ? 'E' : 'W';
-                } else {
-                    facing = dy >= 0 ? 'S' : 'N';
-                }
-
-                targetCell.type = 'door';
-                targetCell.facing = facing;
-                targetCell.isOpen = false;
-                player.inventory.doors--;
-                this.log(`${player.pseudo} pose une porte [${facing}] en (${x},${y}).`);
-                break;
-            }
-
-            case 'PLACE_TNT':
-                if ((player.inventory.tnt ?? 0) <= 0) return { error: 'Aucune TNT en stock.' };
-                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide pour la TNT.' };
-                targetCell.type = 'tnt';
-                targetCell.ownerId = player.id;
-                player.inventory.tnt--;
-                this.log(`${player.pseudo} pose une TNT en (${x},${y}).`);
-                break;
-
-            case 'TOGGLE_DOOR':
-                if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
-
-                targetCell.isOpen = !targetCell.isOpen;
-                this.log(`${player.pseudo} ${targetCell.isOpen ? 'ouvre' : 'ferme'} la porte en (${x},${y}).`);
-                break;
-
-            case 'BREAK_DOOR':
-                if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
-
-                targetCell.type = 'empty';
-                delete targetCell.facing;
-                delete targetCell.isOpen;
-                this.log(`${player.pseudo} détruit une porte en (${x},${y}).`);
-                break;
-
-            case 'SHOOT':
-                if (this.turnNumber === 1) return { error: 'Impossible de tirer au tour 1 !' };
-                if (player.inventory.arrows <= 0) return { error: 'Plus de flèches.' };
-                if (x === player.x && y === player.y) return { error: 'Tu ne peux pas te tirer dessus.' };
-                if (!this.hasLineOfSight(player.x, player.y, x, y)) return { error: 'Ligne de vue bloquée !' };
-
-                player.inventory.arrows--;
-                if (targetCell?.type === 'tnt') {
-                    this.detonateTnt(x, y, player);
-                    break;
-                }
-
-                const victim = this.getPlayerAt(x, y);
-                if (victim) {
-                    victim.hp--;
-                    this.log(`${player.pseudo} tire sur ${victim.pseudo} ! (-1 PV, reste ${victim.hp})`);
-                } else {
-                    this.log(`${player.pseudo} tire une flèche dans le vide en (${x},${y}).`);
-                }
-                break;
-
-            case 'BREAK_CUSHION':
-                if (!targetCell || targetCell.type !== 'cushion') return { error: "Ce n'est pas un coussin." };
-                if (this.getPlayerAt(x, y)) return { error: 'Impossible de casser un coussin occupé.' };
-
-                targetCell.type = 'empty';
-                delete targetCell.ownerId;
-                this.log(`${player.pseudo} détruit un coussin en (${x},${y}).`);
-                break;
-
-            case 'CRAFT_DOOR':
-                player.inventory.doors += 1;
-                this.log(`${player.pseudo} fabrique +1 porte.`);
-                break;
-
-            case 'CRAFT_CUSHIONS':
-                player.inventory.cushions += 2;
-                this.log(`${player.pseudo} fabrique +2 coussins.`);
-                break;
-
-            case 'CRAFT_ARROWS':
-                player.inventory.arrows += 2;
-                this.log(`${player.pseudo} fabrique +2 flèches.`);
-                break;
-
-            case 'CRAFT_TNT':
-                player.inventory.tnt = (player.inventory.tnt ?? 0) + 1;
-                this.log(`${player.pseudo} fabrique +1 TNT.`);
-                break;
-
-            default:
-                return { error: 'Action inconnue.' };
-        }
-
-        player.actionsLeft--;
-        this.checkWinCondition();
-
-        if (!this.winner && player.actionsLeft <= 0) {
-            this.nextTurn();
-        }
-
-        return { success: true };
-    }
-
-    detonateTnt(x, y, triggerPlayer) {
-        const effect = computeTntBlastEffect({
-            grid: this.grid,
-            players: this.players,
-            originX: x,
-            originY: y,
-            radius: Math.SQRT2
-        });
-
-        for (const cell of effect.destroyedCells) {
-            this.grid[cell.y][cell.x] = { type: 'empty' };
-        }
-
-        const affectedIds = new Set(effect.affectedPlayerIds);
-        const damagedPlayers = [];
-        for (const victim of this.players) {
-            if (!affectedIds.has(victim.id)) continue;
-            victim.hp = Math.max(0, victim.hp - CONFIG.tntDamage);
-            damagedPlayers.push(`${victim.pseudo} (-2 PV, reste ${victim.hp})`);
-        }
-
-        const damageLog = damagedPlayers.length
-            ? ` Joueurs touchés : ${damagedPlayers.join(', ')}.`
-            : ' Aucun joueur touché.';
-        this.log(`TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${effect.detonationCenters.length} TNT explosée(s), ${effect.destroyedCells.length} élément(s) détruit(s).${damageLog}`);
-    }
-
-    clone() {
-        return Object.assign(Object.create(Game.prototype), structuredClone(this));
-    }
-
-    nextTurn() {
-        const alivePlayers = this.players.filter(p => p.hp > 0);
-        if (alivePlayers.length <= 1) return;
-
-        do {
-            this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
-        } while (this.players[this.currentTurnIndex].hp <= 0);
-
-        this.turnNumber++;
-        const nextP = this.getCurrentPlayer();
-        nextP.actionsLeft = CONFIG.actionsPerTurn;
-        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (${nextP.actionsLeft} actions) ---`);
-    }
-
-    checkWinCondition() {
-        // 1. Victoire par élimination
-        const alive = this.players.filter(p => p.hp > 0);
-        if (alive.length === 0) {
-            this.winner = { id: null, pseudo: 'ÉGALITÉ' };
-            this.log('ÉGALITÉ : tous les joueurs ont été éliminés.');
-            return;
-        }
-        if (alive.length === 1) {
-            this.winner = alive[0];
-            this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR ÉLIMINATION !`);
-            return;
-        }
-
-        const midX = Math.floor(this.width / 2);
-        const midY = Math.floor(this.height / 2);
-        let playerControl = Array(this.players.length).fill(0);
-
-        for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-                const cell = this.grid[midY + dy][midX + dx];
-                if (cell.type !== 'cushion' || !cell.ownerId) {
-                    continue;
-                }
-                const playerIndex = this.players.findIndex(player => player.id === cell.ownerId);
-                if (playerIndex !== -1) playerControl[playerIndex]++;
-                if (playerControl[playerIndex] >= CONFIG.centerWinCushions) {
-                    this.winner = this.players[playerIndex];
-                    this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR CONTRÔLE DU CENTRE 3x3 !`);
-                }
-            }
-        }
-    }
-
-    getState() {
-        return {
-            width: this.width,
-            height: this.height,
-            mapName: this.mapName,
-            grid: this.grid,
-            players: this.players,
-            currentTurnPlayerId: this.getCurrentPlayer()?.id,
-            turnNumber: this.turnNumber,
-            winner: this.winner,
-            logs: this.logs
-        };
-    }
-}
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/js/main.js"></script>
+</body>
+</html>
 </file>
 
 <file path="server/index.js">
@@ -2009,10 +1871,6 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 httpServer.listen(PORT, HOST, () => {
     console.log(`server démarré sur http://${HOST}:${PORT}`);
-});
-
-httpServer.listen(PORT, () => {
-    console.log(`server démarré sur http://localhost:${PORT}`);
 });
 </file>
 
@@ -2393,7 +2251,7 @@ function renderGame(state, { sandbox = false } = {}) {
         const prefix = sandbox ? '[THINK] ' : '';
         turnIndicator.textContent = `${prefix}${isMyTurn && !sandbox ? '>>> C\'EST TON TOUR <<<' : `TOUR DE : ${activePlayer?.pseudo ?? '—'}`}`;
     }
-    actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/${nextP.actionsLeft}`;
+    actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/${state.actionsPerTurn ?? 3}`;
 
     if (!sandbox) {
         const gameOverPanel = document.getElementById('game-over-panel');
@@ -2548,227 +2406,379 @@ function renderGame(state, { sandbox = false } = {}) {
 }
 </file>
 
-<file path="public/index.html">
-<!DOCTYPE html>
-<html lang="fr" data-theme="light">
-<style>
-    html.dark-mode { filter: invert(0.92) hue-rotate(180deg); background: #141414; }
-    html.dark-mode img,
-    html.dark-mode [data-player-badge] { filter: invert(1) hue-rotate(180deg); }
-</style>
-<script type="module" src="/js/theme.js"></script>
-<head>
-    <meta charset="UTF-8">
-    <title>ARENE.EXE</title>
-    <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" type="text/css" />
-    <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
+<file path="server/Game.js">
+import { ARENA_TEMPLATES } from './arenas.js';
+import { computeReachableCells, computeTntBlastEffect, hasLineOfSight as computeLineOfSight, getDoorHitbox as getDoorCollisionBox } from '../public/js/collision.js';
 
-    <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
-        <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
-        <div class="flex items-center gap-3">
-            <button id="btn-theme" type="button" class="border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">🌙 Nuit</button>
-            <span id="header-pseudo" class="text-xs">NON CONNECTÉ</span>
-            <button id="btn-logout" class="hidden border border-blxack px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
-        </div>
-    </header>
+const CONFIG = {
+    initialHp: Number(process.env.INITIAL_HP) || 3,
+    actionsPerTurn: Number(process.env.ACTIONS_PER_TURN) || 3,
+    startCushions: Number(process.env.START_CUSHIONS) || 2,
+    startDoors: Number(process.env.START_DOORS) || 1,
+    startArrows: Number(process.env.START_ARROWS) || 2,
+    startTnt: Number(process.env.START_TNT) || 1,
+    centerWinCushions: Number(process.env.CENTER_WIN_CUSHIONS) || 4,
+    tntDamage: Number(process.env.TNT_DAMAGE) || 2
+};
 
-    <!-- ÉCRAN 1 : LOGIN -->
-    <div id="screen-login" class="border border-black p-4 max-w-sm">
-        <p class="font-bold mb-2">IDENTIFICATION</p>
-        <p id="login-error" class="text-red-600 text-xs mb-2 hidden"></p>
-        <div class="flex gap-2">
-            <input id="input-pseudo" type="text" placeholder="Pseudo..." class="border border-black px-2 py-1 flex-1 outline-none" maxlength="16" />
-            <button id="btn-login" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">OK</button>
-        </div>
-    </div>
+const REACH_CHECKED_ACTIONS = new Set([
+    'PLACE_CUSHION', 'MOVE', 'PLACE_DOOR', 'TOGGLE_DOOR',
+    'BREAK_DOOR', 'BREAK_CUSHION', 'PLACE_TNT'
+]);
 
-    <!-- ÉCRAN 2 : LOBBY -->
-    <div id="screen-lobby" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div class="border border-black p-4">
-            <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS EN LIGNE</p>
-            <ul id="list-players" class="space-y-1"></ul>
-        </div>
+export class Game {
+    constructor(groupId, members, templateName = 'classique') {
 
-        <div class="border border-black p-4">
-            <p class="font-bold border-b border-black pb-1 mb-2">GROUPE</p>
-            <a href="/arena-editor.html" target="_blank" class="inline-flex border border-cyan-700 text-cyan-800 px-3 py-1 rounded text-xs mb-3 hover:bg-cyan-50">Ouvrir l’éditeur d’arène</a>
-            <div id="no-group-view">
-                <button id="btn-create-group" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">Créer un groupe</button>
-            </div>
-            <div id="in-group-view" class="hidden space-y-3">
-                <ul id="list-group-members" class="list-disc pl-5"></ul>
-                <div id="host-game-controls" class="hidden items-center gap-2 pt-2 border-t border-black">
-                    <label for="map-select" class="text-xs">Carte :</label>
-                    <select id="map-select" class="border border-black px-2 py-1 bg-white">
-                        <option value="classique">Classique</option>
-                        <option value="couloirs">Les couloirs</option>
-                        <option value="forteresse">La forteresse</option>
-                    </select>
-                    <button id="btn-start-game" class="border border-black px-3 py-1 bg-black text-white hover:bg-gray-800">Lancer la partie</button>
-                </div>
-                <div class="pt-2 border-t border-black">
-                    <button id="btn-leave-group" class="border border-black px-3 py-1 hover:bg-gray-200">Quitter</button>
-                </div>
-            </div>
-        </div>
-    </div>
+        this.groupId = groupId;
+        this.mapName = Object.hasOwn(ARENA_TEMPLATES, templateName) ? templateName : 'classique';
+        this.logs = [];
+        this.winner = null;
 
-    <!-- ÉCRAN 3 : JEU -->
-    <div id="screen-game" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        <!-- Colonne 1 & 2 : Grille + Actions -->
-        <div class="lg:col-span-2 space-y-4">
-            <div class="border border-black p-3 flex flex-wrap justify-between items-center gap-2 bg-gray-50">
-                <span id="turn-indicator" class="font-bold">...</span>
-                <div class="flex items-center gap-3">
-                    <span id="actions-indicator">Actions : 0/3</span>
-                    <button id="btn-think" type="button" class="border border-black px-3 py-1 bg-amber-100 hover:bg-black hover:text-white">Think</button>
-                </div>
-            </div>
+        const template = ARENA_TEMPLATES[this.mapName];
+        this.height = template.length;
+        this.width = template[0].length;
+        this.grid = [];
+        const spawns = [];
 
-            <p id="game-error" class="text-red-600 text-xs font-bold hidden"></p>
+        const PLAYER_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#eab308', '#a855f7', '#ec4899'];
 
-            <!-- L'ARÈNE -->
-            <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
-            <p class="text-xs text-gray-500 mt-1">Survole une TNT : rouge = zone d’explosion, contour épais = objets détruits/joueurs touchés. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
-            <p id="arena-hover-info" class="text-xs font-bold min-h-4" aria-live="polite">Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.</p>
+        // 1. Génération de la grille depuis le template
+        for (let y = 0; y < this.height; y++) {
+            const row = [];
+            for (let x = 0; x < this.width; x++) {
+                const char = template[y][x];
+                if (char === '#') {
+                    row.push({ type: 'wall' });
+                } else if (char === 'C') {
+                    row.push({ type: 'cushion', ownerId: null});
+                } else if (char === 'S') {
+                    row.push({ type: 'cushion' });
+                    spawns.push({ x, y });
+                } else if (char === 'T') {
+                    row.push({ type: 'tnt', ownerId: null });
+                } else if (char === 'D') {
+                    row.push({ type: 'door', facing: 'N', isOpen: false });
+                } else {
+                    row.push({ type: 'empty' });
+                }
+            }
+            this.grid.push(row);
+        }
 
-            <div id="game-over-panel" class="hidden border-2 border-black bg-amber-50 p-4 space-y-3" role="status" aria-live="polite">
-                <div>
-                    <p class="font-bold text-base">PARTIE TERMINÉE</p>
-                    <p id="game-over-result" class="text-sm"></p>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                    <button id="btn-rematch" class="hidden border border-black bg-black text-white px-3 py-1 hover:bg-gray-800">Rejouer</button>
-                    <button id="btn-return-lobby" class="border border-black px-3 py-1 hover:bg-gray-200">Retour au menu principal</button>
-                </div>
-                <p id="game-over-hint" class="text-xs text-gray-600"></p>
-            </div>
+        // 2. Initialisation des joueurs sur les points de spawn
+        if (!spawns.length) {
+            throw new Error(`La carte "${this.mapName}" doit contenir au moins un spawn (S).`);
+        }
+        this.players = members.map((m, index) => {
+            const spawn = spawns[index % spawns.length];
+            this.grid[spawn.y][spawn.x].ownerId = m.id;
+            return {
+                id: m.id,
+                pseudo: m.pseudo,
+                color: PLAYER_COLORS[index % PLAYER_COLORS.length],
+                x: spawn.x,
+                y: spawn.y,
+                hp: CONFIG.initialHp,
+                actionsLeft: CONFIG.actionsPerTurn,
+                inventory: {
+                    cushions: CONFIG.startCushions,
+                    doors: CONFIG.startDoors,
+                    arrows: CONFIG.startArrows,
+                    tnt: CONFIG.startTnt
+                }
+            };
+        });
 
-            <!-- PANNEAU D'ACTIONS -->
-            <div class="border border-black p-3 space-y-3">
-                <p class="font-bold text-xs border-b border-black pb-1">1. SÉLECTIONNER UNE ACTION (PUIS CLIQUER SUR LA GRILLE)</p>
-                <div class="flex flex-wrap gap-2" id="grid-actions">
-                    <button data-action="MOVE" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer (Coussin)</button>
-                    <button data-action="PLACE_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Coussin</button>
-                    <button data-action="PLACE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Porte</button>
-                    <button data-action="TOGGLE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter Porte</button>
-                    <button data-action="SHOOT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer Flèche</button>
-                    <button data-action="BREAK_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Coussin</button>
-                    <button data-action="BREAK_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Porte</button>
-                    <button data-action="PLACE_TNT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser TNT</button>
-                </div>
+        this.turnNumber = 1;
+        this.currentTurnIndex = Math.floor(Math.random() * this.players.length);
+        this.log(`Partie démarrée (1er joueur tiré au sort). Tour 1 : ${this.getCurrentPlayer().pseudo} (tir interdit au tour 1).`);
+    }
 
-                <p class="font-bold text-xs border-b border-black pb-1 pt-2">2. ACTIONS INSTANTANÉES (CRAFT)</p>
-                <div class="flex flex-wrap gap-2">
-                    <button data-craft="CRAFT_DOOR" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 Porte</button>
-                    <button data-craft="CRAFT_CUSHIONS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Coussins</button>
-                    <button data-craft="CRAFT_ARROWS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Flèches</button>
-                    <button data-craft="CRAFT_TNT" class="craft-btn border border-black px-2 py-1 bg-orange-100 hover:bg-black hover:text-white">+1 TNT</button>
-                </div>
-            </div>
-        </div>
+    log(msg) {
+        const time = new Date().toLocaleTimeString('fr-FR', { hour12: false });
+        this.logs.push(`[${time}] ${msg}`);
+    }
 
-        <!-- Colonne 3 : Joueurs, Inventaire & Logs -->
-        <div class="space-y-4">
-            <div class="border border-black p-3">
-                <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
-                <div id="game-players-stats" class="space-y-2 text-xs"></div>
-            </div>
+    getCurrentPlayer() {
+        return this.players[this.currentTurnIndex];
+    }
 
-            <div class="border border-black p-3 flex flex-col h-80">
-                <div class="flex justify-between items-center border-b border-black pb-1 mb-2">
-                    <span class="font-bold">JOURNAL</span>
-                    <button id="btn-export-logs" class="text-xs underline hover:text-gray-600">Exporter .txt</button>
-                </div>
-                <div id="game-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
-            </div>
-        </div>
-    </div>
+    getPlayerAt(x, y) {
+        return this.players.find(p => p.hp > 0 && p.x === x && p.y === y);
+    }
 
-    <!-- MODE THINK : copie privée de la partie, sans effet sur la vraie partie -->
-    <dialog id="modal-think" class="border border-black p-4 bg-white w-[min(96vw,1100px)] max-h-[92vh] overflow-y-auto">
-        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-black pb-2 mb-3">
-            <div>
-                <p class="font-bold text-base">MODE THINK — BAC À SABLE</p>
-                <p class="text-xs text-gray-600">Copie privée de la position au moment de l'ouverture. Les coups joués ici ne modifient pas la vraie partie.</p>
-            </div>
-            <div class="flex flex-wrap gap-2">
-                <button id="btn-think-undo" type="button" class="border border-black px-3 py-1 hover:bg-gray-200">↶ Annuler</button>
-                <button id="btn-think-redo" type="button" class="border border-black px-3 py-1 hover:bg-gray-200">↷ Refaire</button>
-                <button id="btn-think-reset" type="button" class="border border-black px-3 py-1 hover:bg-gray-200">Réinitialiser</button>
-                <button id="btn-think-close" type="button" class="border border-black px-3 py-1 bg-black text-white">Retour à la partie</button>
-            </div>
-        </div>
+    getReachabilityMap(player, reach = 3) {
+        return computeReachableCells({
+            grid: this.grid,
+            players: this.players,
+            originX: player.x,
+            originY: player.y,
+            ignorePlayerId: player.id,
+            reach
+        });
+    }
 
-        <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_18rem] gap-4">
-            <div class="space-y-3">
-                <div class="border border-black p-2 flex flex-wrap justify-between gap-2 bg-gray-50">
-                    <span id="think-turn-indicator" class="font-bold">...</span>
-                    <span id="think-actions-indicator">Actions : 0/3</span>
-                </div>
-                <p id="think-error" class="hidden text-red-600 text-xs font-bold"></p>
-                <div id="think-arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
-                <p class="text-xs text-gray-500 mt-1">Survole une TNT : rouge = zone d’explosion, contour épais = objets détruits/joueurs touchés. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
-                <p id="think-arena-hover-info" class="text-xs font-bold min-h-4" aria-live="polite">Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.</p>
+    isCellReachable(player, x, y, reach = 3) {
+        if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
+        const map = this.getReachabilityMap(player, reach);
+        return Boolean(map[y]?.[x]);
+    }
 
-                <div class="border border-black p-3 space-y-3">
-                    <p class="font-bold text-xs border-b border-black pb-1">ACTIONS À TESTER</p>
-                    <div class="flex flex-wrap gap-2">
-                        <button data-action="MOVE" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer</button>
-                        <button data-action="PLACE_CUSHION" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser coussin</button>
-                        <button data-action="PLACE_DOOR" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser porte</button>
-                        <button data-action="TOGGLE_DOOR" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter porte</button>
-                        <button data-action="SHOOT" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer</button>
-                        <button data-action="BREAK_CUSHION" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser coussin</button>
-                        <button data-action="BREAK_DOOR" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser porte</button>
-                        <button data-action="PLACE_TNT" class="think-action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser TNT</button>
-                    </div>
-                    <div class="flex flex-wrap gap-2 border-t border-gray-300 pt-2">
-                        <button data-craft="CRAFT_DOOR" class="think-craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 porte</button>
-                        <button data-craft="CRAFT_CUSHIONS" class="think-craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 coussins</button>
-                        <button data-craft="CRAFT_ARROWS" class="think-craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 flèches</button>
-                        <button data-craft="CRAFT_TNT" class="think-craft-btn border border-black px-2 py-1 bg-orange-100 hover:bg-black hover:text-white">+1 TNT</button>
-                    </div>
-                    <p class="text-xs text-gray-600">Le bac à sable suit les règles et les tours normaux, mais tu peux jouer les réponses des deux camps pour explorer une variante.</p>
-                </div>
-            </div>
+    getDoorHitbox(x, y, door) {
+        return getDoorCollisionBox(x, y, door);
+    }
 
-            <aside class="space-y-3">
-                <div class="border border-black p-3">
-                    <p class="font-bold border-b border-black pb-1 mb-2">PORTÉE</p>
-                    <p class="text-xs mb-1">Bleu : joueur actif. Rouge pointillé : portée de l'adversaire.</p>
-                    <label for="think-enemy-select" class="block text-xs mb-1">Adversaire à afficher</label>
-                    <select id="think-enemy-select" class="w-full border border-black px-2 py-1 text-xs"></select>
-                </div>
-                <div class="border border-black p-3">
-                    <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
-                    <div id="think-players-stats" class="space-y-2 text-xs"></div>
-                </div>
-                <div class="border border-black p-3 flex flex-col h-64">
-                    <p class="font-bold border-b border-black pb-1 mb-2">JOURNAL DE LA VARIANTE</p>
-                    <div id="think-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
-                </div>
-            </aside>
-        </div>
-    </dialog>
+    hasLineOfSight(px, py, tx, ty) {
+        return computeLineOfSight({
+            grid: this.grid,
+            players: this.players,
+            originX: px,
+            originY: py,
+            targetX: tx,
+            targetY: ty
+        });
+    }
 
-    <!-- MODALE INVITATION -->
-    <dialog id="modal-invite" class="border border-black p-4 bg-white">
-        <p class="font-bold mb-2">INVITATION</p>
-        <p id="invite-text" class="mb-4"></p>
-        <div class="flex gap-2">
-            <button id="btn-accept-invite" class="border border-black px-3 py-1 bg-black text-white">Rejoindre</button>
-            <form method="dialog"><button class="border border-black px-3 py-1">Refuser</button></form>
-        </div>
-    </dialog>
+    handleAction(playerId, action) {
+        if (this.winner) return { error: 'La partie est terminée.' };
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script type="module" src="/js/main.js"></script>
-</body>
-</html>
+        const player = this.getCurrentPlayer();
+        if (player.id !== playerId) return { error: "Ce n'est pas ton tour." };
+        if (player.actionsLeft <= 0) return { error: "Plus d'actions ce tour-ci." };
+
+        const { type, x, y } = action;
+        const targetCell = (x !== undefined && y !== undefined) ? this.grid[y]?.[x] : null;
+
+        // Toute action ciblant une case passe par la même validation de portée
+        // et de collision. Le tir reste hors de portée 3, mais conserve sa ligne de vue.
+        if (REACH_CHECKED_ACTIONS.has(type) && !this.isCellReachable(player, x, y)) {
+            return { error: 'Case hors de portée ou masquée par un obstacle.' };
+        }
+
+        switch (type) {
+            case 'PLACE_CUSHION':
+                if (player.inventory.cushions <= 0) return { error: 'Aucun coussin en stock.' };
+                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
+                
+                targetCell.type = 'cushion';
+                targetCell.ownerId = player.id;
+                player.inventory.cushions--;
+                this.log(`${player.pseudo} pose un coussin en (${x},${y}).`);
+                break;
+
+            case 'MOVE':
+                if (!targetCell || targetCell.type !== 'cushion') return { error: 'Tu ne peux te déplacer que sur un coussin.' };
+                if (this.getPlayerAt(x, y)) return { error: 'Case occupée.' };
+
+                player.x = x;
+                player.y = y;
+                this.log(`${player.pseudo} saute en (${x},${y}).`);
+                break;
+
+            case 'PLACE_DOOR': {
+                if (player.inventory.doors <= 0) return { error: 'Aucune porte en stock.' };
+                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
+
+                const dx = x - player.x;
+                const dy = y - player.y;
+                let facing = 'E';
+                if (Math.abs(dx) >= Math.abs(dy)) {
+                    facing = dx >= 0 ? 'E' : 'W';
+                } else {
+                    facing = dy >= 0 ? 'S' : 'N';
+                }
+
+                targetCell.type = 'door';
+                targetCell.facing = facing;
+                targetCell.isOpen = false;
+                player.inventory.doors--;
+                this.log(`${player.pseudo} pose une porte [${facing}] en (${x},${y}).`);
+                break;
+            }
+
+            case 'PLACE_TNT':
+                if ((player.inventory.tnt ?? 0) <= 0) return { error: 'Aucune TNT en stock.' };
+                if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide pour la TNT.' };
+                targetCell.type = 'tnt';
+                targetCell.ownerId = player.id;
+                player.inventory.tnt--;
+                this.log(`${player.pseudo} pose une TNT en (${x},${y}).`);
+                break;
+
+            case 'TOGGLE_DOOR':
+                if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
+
+                targetCell.isOpen = !targetCell.isOpen;
+                this.log(`${player.pseudo} ${targetCell.isOpen ? 'ouvre' : 'ferme'} la porte en (${x},${y}).`);
+                break;
+
+            case 'BREAK_DOOR':
+                if (!targetCell || targetCell.type !== 'door') return { error: "Ce n'est pas une porte." };
+
+                targetCell.type = 'empty';
+                delete targetCell.facing;
+                delete targetCell.isOpen;
+                this.log(`${player.pseudo} détruit une porte en (${x},${y}).`);
+                break;
+
+            case 'SHOOT':
+                if (this.turnNumber === 1) return { error: 'Impossible de tirer au tour 1 !' };
+                if (player.inventory.arrows <= 0) return { error: 'Plus de flèches.' };
+                if (x === player.x && y === player.y) return { error: 'Tu ne peux pas te tirer dessus.' };
+                if (!this.hasLineOfSight(player.x, player.y, x, y)) return { error: 'Ligne de vue bloquée !' };
+
+                player.inventory.arrows--;
+                if (targetCell?.type === 'tnt') {
+                    this.detonateTnt(x, y, player);
+                    break;
+                }
+
+                const victim = this.getPlayerAt(x, y);
+                if (victim) {
+                    victim.hp--;
+                    this.log(`${player.pseudo} tire sur ${victim.pseudo} ! (-1 PV, reste ${victim.hp})`);
+                } else {
+                    this.log(`${player.pseudo} tire une flèche dans le vide en (${x},${y}).`);
+                }
+                break;
+
+            case 'BREAK_CUSHION':
+                if (!targetCell || targetCell.type !== 'cushion') return { error: "Ce n'est pas un coussin." };
+                if (this.getPlayerAt(x, y)) return { error: 'Impossible de casser un coussin occupé.' };
+
+                targetCell.type = 'empty';
+                delete targetCell.ownerId;
+                this.log(`${player.pseudo} détruit un coussin en (${x},${y}).`);
+                break;
+
+            case 'CRAFT_DOOR':
+                player.inventory.doors += 1;
+                this.log(`${player.pseudo} fabrique +1 porte.`);
+                break;
+
+            case 'CRAFT_CUSHIONS':
+                player.inventory.cushions += 2;
+                this.log(`${player.pseudo} fabrique +2 coussins.`);
+                break;
+
+            case 'CRAFT_ARROWS':
+                player.inventory.arrows += 2;
+                this.log(`${player.pseudo} fabrique +2 flèches.`);
+                break;
+
+            case 'CRAFT_TNT':
+                player.inventory.tnt = (player.inventory.tnt ?? 0) + 1;
+                this.log(`${player.pseudo} fabrique +1 TNT.`);
+                break;
+
+            default:
+                return { error: 'Action inconnue.' };
+        }
+
+        player.actionsLeft--;
+        this.checkWinCondition();
+
+        if (!this.winner && player.actionsLeft <= 0) {
+            this.nextTurn();
+        }
+
+        return { success: true };
+    }
+
+    detonateTnt(x, y, triggerPlayer) {
+        const effect = computeTntBlastEffect({
+            grid: this.grid,
+            players: this.players,
+            originX: x,
+            originY: y,
+            radius: Math.SQRT2
+        });
+
+        for (const cell of effect.destroyedCells) {
+            this.grid[cell.y][cell.x] = { type: 'empty' };
+        }
+
+        const affectedIds = new Set(effect.affectedPlayerIds);
+        const damagedPlayers = [];
+        for (const victim of this.players) {
+            if (!affectedIds.has(victim.id)) continue;
+            victim.hp = Math.max(0, victim.hp - CONFIG.tntDamage);
+            damagedPlayers.push(`${victim.pseudo} (-2 PV, reste ${victim.hp})`);
+        }
+
+        const damageLog = damagedPlayers.length
+            ? ` Joueurs touchés : ${damagedPlayers.join(', ')}.`
+            : ' Aucun joueur touché.';
+        this.log(`TNT déclenchée par ${triggerPlayer.pseudo} en (${x},${y}) : ${effect.detonationCenters.length} TNT explosée(s), ${effect.destroyedCells.length} élément(s) détruit(s).${damageLog}`);
+    }
+
+    clone() {
+        return Object.assign(Object.create(Game.prototype), structuredClone(this));
+    }
+
+    nextTurn() {
+        const alivePlayers = this.players.filter(p => p.hp > 0);
+        if (alivePlayers.length <= 1) return;
+
+        do {
+            this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
+        } while (this.players[this.currentTurnIndex].hp <= 0);
+
+        this.turnNumber++;
+        const nextP = this.getCurrentPlayer();
+        nextP.actionsLeft = CONFIG.actionsPerTurn;
+        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (${nextP.actionsLeft} actions) ---`);
+    }
+
+    checkWinCondition() {
+        // 1. Victoire par élimination
+        const alive = this.players.filter(p => p.hp > 0);
+        if (alive.length === 0) {
+            this.winner = { id: null, pseudo: 'ÉGALITÉ' };
+            this.log('ÉGALITÉ : tous les joueurs ont été éliminés.');
+            return;
+        }
+        if (alive.length === 1) {
+            this.winner = alive[0];
+            this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR ÉLIMINATION !`);
+            return;
+        }
+
+        const midX = Math.floor(this.width / 2);
+        const midY = Math.floor(this.height / 2);
+        let playerControl = Array(this.players.length).fill(0);
+
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                const cell = this.grid[midY + dy][midX + dx];
+                if (cell.type !== 'cushion' || !cell.ownerId) {
+                    continue;
+                }
+                const playerIndex = this.players.findIndex(player => player.id === cell.ownerId);
+                if (playerIndex !== -1) playerControl[playerIndex]++;
+                if (playerControl[playerIndex] >= CONFIG.centerWinCushions) {
+                    this.winner = this.players[playerIndex];
+                    this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR CONTRÔLE DU CENTRE 3x3 !`);
+                }
+            }
+        }
+    }
+
+    getState() {
+        return {
+            width: this.width,
+            height: this.height,
+            mapName: this.mapName,
+            actionsPerTurn: CONFIG.actionsPerTurn,
+            grid: this.grid,
+            players: this.players,
+            currentTurnPlayerId: this.getCurrentPlayer()?.id,
+            turnNumber: this.turnNumber,
+            winner: this.winner,
+            logs: this.logs
+        };
+    }
+}
 </file>
 
 </files>

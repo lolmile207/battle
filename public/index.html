@@ -8,11 +8,11 @@
 <script type="module" src="/js/theme.js"></script>
 <head>
     <meta charset="UTF-8">
-    <title>ARENE.EXE</title>
+    <title>TEST DEPLOIMENT??</title>
     <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" type="text/css" />
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-white text-black font-mono text-sm p-6 max-w-5xl mx-auto">
+<body class="bg-white text-black font-mono text-sm p-6 max-w-[1600px] mx-auto">
 
     <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
         <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
@@ -42,7 +42,7 @@
 
         <div class="border border-black p-4">
             <p class="font-bold border-b border-black pb-1 mb-2">GROUPE</p>
-            <a href="/arena-editor.html" target="_blank" class="inline-flex border border-cyan-700 text-cyan-800 px-3 py-1 rounded text-xs mb-3 hover:bg-cyan-50">Ouvrir l’éditeur d’arène</a>
+            <a href="/arena-editor.html" target="_blank" class="border border-cyan-700 text-cyan-800 px-3 py-1 text-xs mb-3 hover:bg-cyan-50">Ouvrir l’éditeur d’arène</a>
             <div id="no-group-view">
                 <button id="btn-create-group" class="border border-black px-3 py-1 bg-gray-100 hover:bg-black hover:text-white">Créer un groupe</button>
             </div>
@@ -64,11 +64,34 @@
         </div>
     </div>
 
-    <!-- ÉCRAN 3 : JEU -->
-    <div id="screen-game" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        <!-- Colonne 1 & 2 : Grille + Actions -->
-        <div class="lg:col-span-2 space-y-4">
+        <!-- ÉCRAN 3 : JEU -->
+    <div id="screen-game" class="hidden grid grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)_19rem] gap-4 items-start">
+
+        <!-- Colonne 1 (Gauche) : Panneau d'actions -->
+        <aside class="border border-black p-3 space-y-3">
+            <p class="font-bold text-xs border-b border-black pb-1">1. ACTION SUR GRILLE</p>
+            <div class="flex flex-col gap-1.5" id="grid-actions">
+                <button data-action="MOVE" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Déplacer (Coussin)</button>
+                <button data-action="PLACE_CUSHION" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Poser Coussin</button>
+                <button data-action="PLACE_DOOR" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Poser Porte</button>
+                <button data-action="TOGGLE_DOOR" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Pivoter Porte</button>
+                <button data-action="SHOOT" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Tirer Flèche</button>
+                <button data-action="BREAK_CUSHION" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Casser Coussin</button>
+                <button data-action="BREAK_DOOR" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Casser Porte</button>
+                <button data-action="PLACE_TNT" class="action-btn border border-black px-2 py-1.5 text-left text-xs hover:bg-gray-200">Poser TNT</button>
+            </div>
+
+            <p class="font-bold text-xs border-b border-black pb-1 pt-2">2. CRAFT INSTANTANÉ</p>
+            <div class="grid grid-cols-2 gap-1.5">
+                <button data-craft="CRAFT_DOOR" class="craft-btn border border-black px-2 py-1.5 text-xs bg-gray-100 hover:bg-black hover:text-white">+1 Porte</button>
+                <button data-craft="CRAFT_CUSHIONS" class="craft-btn border border-black px-2 py-1.5 text-xs bg-gray-100 hover:bg-black hover:text-white">+2 Coussins</button>
+                <button data-craft="CRAFT_ARROWS" class="craft-btn border border-black px-2 py-1.5 text-xs bg-gray-100 hover:bg-black hover:text-white">+2 Flèches</button>
+                <button data-craft="CRAFT_TNT" class="craft-btn border border-black px-2 py-1.5 text-xs bg-orange-100 hover:bg-black hover:text-white">+1 TNT</button>
+            </div>
+        </aside>
+
+        <!-- Colonne 2 (Centre) : Tour + Arène adaptative -->
+        <div class="space-y-3 min-w-0">
             <div class="border border-black p-3 flex flex-wrap justify-between items-center gap-2 bg-gray-50">
                 <span id="turn-indicator" class="font-bold">...</span>
                 <div class="flex items-center gap-3">
@@ -80,8 +103,10 @@
             <p id="game-error" class="text-red-600 text-xs font-bold hidden"></p>
 
             <!-- L'ARÈNE -->
-            <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
-            <p class="text-xs text-gray-500 mt-1">Survole une TNT : rouge = zone d’explosion, contour épais = objets détruits/joueurs touchés. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
+            <div id="arena-viewport" class="w-full overflow-auto flex justify-center items-center py-1">
+                <div id="arena-grid" class="inline-grid border-t border-l border-black select-none"></div>
+            </div>
+            <p class="text-xs text-gray-500">Survole une TNT : rouge = explosion, contour épais = cibles. Survole un joueur : bleu = portée au clic, jaune = ligne de tir.</p>
             <p id="arena-hover-info" class="text-xs font-bold min-h-4" aria-live="polite">Survole une TNT pour prévisualiser son explosion, ou un joueur pour afficher ses portées.</p>
 
             <div id="game-over-panel" class="hidden border-2 border-black bg-amber-50 p-4 space-y-3" role="status" aria-live="polite">
@@ -95,46 +120,23 @@
                 </div>
                 <p id="game-over-hint" class="text-xs text-gray-600"></p>
             </div>
-
-            <!-- PANNEAU D'ACTIONS -->
-            <div class="border border-black p-3 space-y-3">
-                <p class="font-bold text-xs border-b border-black pb-1">1. SÉLECTIONNER UNE ACTION (PUIS CLIQUER SUR LA GRILLE)</p>
-                <div class="flex flex-wrap gap-2" id="grid-actions">
-                    <button data-action="MOVE" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Déplacer (Coussin)</button>
-                    <button data-action="PLACE_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Coussin</button>
-                    <button data-action="PLACE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser Porte</button>
-                    <button data-action="TOGGLE_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Pivoter Porte</button>
-                    <button data-action="SHOOT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Tirer Flèche</button>
-                    <button data-action="BREAK_CUSHION" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Coussin</button>
-                    <button data-action="BREAK_DOOR" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Casser Porte</button>
-                    <button data-action="PLACE_TNT" class="action-btn border border-black px-2 py-1 hover:bg-gray-200">Poser TNT</button>
-                </div>
-
-                <p class="font-bold text-xs border-b border-black pb-1 pt-2">2. ACTIONS INSTANTANÉES (CRAFT)</p>
-                <div class="flex flex-wrap gap-2">
-                    <button data-craft="CRAFT_DOOR" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+1 Porte</button>
-                    <button data-craft="CRAFT_CUSHIONS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Coussins</button>
-                    <button data-craft="CRAFT_ARROWS" class="craft-btn border border-black px-2 py-1 bg-gray-100 hover:bg-black hover:text-white">+2 Flèches</button>
-                    <button data-craft="CRAFT_TNT" class="craft-btn border border-black px-2 py-1 bg-orange-100 hover:bg-black hover:text-white">+1 TNT</button>
-                </div>
-            </div>
         </div>
 
-        <!-- Colonne 3 : Joueurs, Inventaire & Logs -->
-        <div class="space-y-4">
+        <!-- Colonne 3 (Droite) : Joueurs, Inventaire & Logs -->
+        <aside class="space-y-4">
             <div class="border border-black p-3">
                 <p class="font-bold border-b border-black pb-1 mb-2">JOUEURS & STOCKS</p>
                 <div id="game-players-stats" class="space-y-2 text-xs"></div>
             </div>
 
-            <div class="border border-black p-3 flex flex-col h-80">
+            <div class="border border-black p-3 flex flex-col h-96">
                 <div class="flex justify-between items-center border-b border-black pb-1 mb-2">
                     <span class="font-bold">JOURNAL</span>
                     <button id="btn-export-logs" class="text-xs underline hover:text-gray-600">Exporter .txt</button>
                 </div>
                 <div id="game-logs" class="flex-1 overflow-y-auto text-xs space-y-1"></div>
             </div>
-        </div>
+        </aside>
     </div>
 
     <!-- MODE THINK : copie privée de la partie, sans effet sur la vraie partie -->
