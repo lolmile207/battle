@@ -30,6 +30,8 @@ export function getDoorHitbox(x, y, door) {
 
 function expandBox(box, margin) {
     return {
+        x: box.x,
+        y: box.y,
         xMin: box.xMin - margin,
         yMin: box.yMin - margin,
         xMax: box.xMax + margin,

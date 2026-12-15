@@ -360,6 +360,7 @@ export class Game {
             width: this.width,
             height: this.height,
             mapName: this.mapName,
+            actionsPerTurn: CONFIG.actionsPerTurn,
             grid: this.grid,
             players: this.players,
             currentTurnPlayerId: this.getCurrentPlayer()?.id,
