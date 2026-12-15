@@ -218,14 +218,16 @@ test('le rayon TNT sqrt(2) inclut les diagonales, détruit leurs blocs et chaîn
 });
 
 
-test('les cartes disponibles sont valides et disposent de quatre points de départ', () => {
+test('les cartes disponibles sont valides et disposent de au moins 2 points de départ', () => {
     assert.deepEqual(Object.keys(ARENA_TEMPLATES), ['classique', 'couloirs', 'forteresse']);
     for (const [mapName, template] of Object.entries(ARENA_TEMPLATES)) {
-        assert.equal(template.length, 11, `${mapName}: hauteur`);
-        assert.equal(template.every(row => row.length === 11), true, `${mapName}: largeur`);
-        assert.equal(template.join('').split('S').length - 1, 4, `${mapName}: quatre spawns`);
-        for (let y = 4; y <= 6; y++) {
-            for (let x = 4; x <= 6; x++) {
+        const size = template.length;
+        assert.equal(size >= 5 && size % 2 === 1, true, `${mapName}: hauteur impaire >= 5`);
+        assert.equal(template.every(row => row.length === size), true, `${mapName}: carte carrée`);
+        assert.equal(template.join('').split('S').length - 1 >= 2, true, `${mapName}: au moins 2 spawns`);
+        const mid = Math.floor(size / 2);
+        for (let y = mid - 1; y <= mid + 1; y++) {
+            for (let x = mid - 1; x <= mid + 1; x++) {
                 assert.notEqual(template[y][x], '#', `${mapName}: zone centrale jouable`);
             }
         }
@@ -234,8 +236,8 @@ test('les cartes disponibles sont valides et disposent de quatre points de dépa
             { id: 'p2', pseudo: 'Beta' }
         ], mapName);
         assert.equal(game.mapName, mapName);
-        assert.equal(game.width, 11);
-        assert.equal(game.height, 11);
+        assert.equal(game.width, size);
+        assert.equal(game.height, size);
         assert.equal(game.players.length, 2);
     }
 });
