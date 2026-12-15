@@ -41,7 +41,7 @@ export class Game {
                 if (char === '#') {
                     row.push({ type: 'wall' });
                 } else if (char === 'C') {
-                    row.push({ type: 'cushion', ownerID: null});
+                    row.push({ type: 'cushion', ownerId: null});
                 } else if (char === 'S') {
                     row.push({ type: 'cushion' });
                     spawns.push({ x, y });

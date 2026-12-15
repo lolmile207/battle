@@ -374,7 +374,7 @@ function renderGame(state, { sandbox = false } = {}) {
         const prefix = sandbox ? '[THINK] ' : '';
         turnIndicator.textContent = `${prefix}${isMyTurn && !sandbox ? '>>> C\'EST TON TOUR <<<' : `TOUR DE : ${activePlayer?.pseudo ?? '—'}`}`;
     }
-    actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/${nextP.actionsLeft}`;
+    actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/${state.actionsPerTurn ?? 3}`;
 
     if (!sandbox) {
         const gameOverPanel = document.getElementById('game-over-panel');

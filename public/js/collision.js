@@ -72,10 +72,10 @@ function collectInteractionObstacles(grid, players, ignorePlayerId) {
         for (let x = 0; x < grid[y].length; x++) {
             const cell = grid[y][x];
             if (cell.type === 'wall') {
-                obstacles.push({ xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
+                obstacles.push({ x, y, xMin: x, yMin: y, xMax: x + 1, yMax: y + 1 });
             } else if (cell.type === 'door') {
                 const box = getDoorHitbox(x, y, cell);
-                if (box) obstacles.push(box);
+                if (box) obstacles.push({ x, y, ...box });
             }
         }
     }
@@ -133,6 +133,7 @@ export function computeReachableCells({
 
                     let blocked = false;
                     for (const obstacle of obstacles) {
+                        if (obstacle.x === x && obstacle.y === y) continue;
                         if (segmentIntersectsBox(origin.x, origin.y, targetX, targetY, obstacle)) {
                             blocked = true;
                             break;

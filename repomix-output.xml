@@ -187,6 +187,14 @@ grid = blank(size);
 render();
 </file>
 
+<file path="public/js/network.js">
+
+</file>
+
+<file path="public/js/renderer.js">
+
+</file>
+
 <file path="public/js/theme.js">
 const btn = document.getElementById('btn-theme');
 
@@ -307,41 +315,6 @@ btn?.addEventListener('click', () => {
     <script type="module" src="/js/arena-editor.js"></script>
 </body>
 </html>
-</file>
-
-<file path="README-PATCH.txt">
-PATCH — ÉDITEUR VISUEL D’ARÈNE
-
-Contenu à fusionner à la racine du projet :
-- public/arena-editor.html
-- public/js/arena-editor.js
-- public/index.html (lien vers l’éditeur dans le lobby)
-- server/Game.js (prise en charge des symboles D et T + validation des spawns)
-
-Installation :
-1. Fais une sauvegarde de public/index.html et server/Game.js.
-2. Décompresse ce ZIP à la racine du dépôt en autorisant la fusion des dossiers.
-3. Depuis le lobby, clique sur « Ouvrir l’éditeur d’arène ».
-4. Choisis une taille impaire de 5 à 31, puis clique sur les cases pour placer les éléments.
-5. Donne un nom à la carte et clique sur « Copier le bloc ».
-6. Ouvre server/arenas.js et colle le bloc dans l’objet ARENA_TEMPLATES, avec une virgule entre les entrées.
-7. Redémarre le serveur.
-
-Symboles exportés :
-. = vide ; # = mur ; C = coussin ; S = spawn ; D = porte fermée orientée nord ; T = TNT.
-Les spawns deviennent des coussins appartenant aux joueurs au lancement, conformément au comportement existant.
-Les joueurs supplémentaires réutilisent les spawns en boucle si le groupe compte plus de joueurs que la carte n’a de spawns.
-
-Limite volontaire de ce patch :
-L’éditeur exporte une entrée de template prête à coller dans server/arenas.js ; il ne sauvegarde pas les cartes côté serveur et ne les ajoute pas automatiquement au sélecteur du lobby. Pour la lancer, il faut aussi ajouter une option correspondante au select #map-select dans public/index.html (value = nom de la clé).
-</file>
-
-<file path="public/js/network.js">
-
-</file>
-
-<file path="public/js/renderer.js">
-
 </file>
 
 <file path="scripts/deploy.sh">
@@ -485,33 +458,6 @@ npm-debug.log*
 coverage
 </file>
 
-<file path="compose.yaml">
-services:
-  battle:
-    build: .
-    image: battle:local
-    container_name: battle
-    init: true
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      PORT: 3000
-      HOST: 0.0.0.0
-    ports:
-      - "${BATTLE_PORT:-3000}:3000"
-    healthcheck:
-      test:
-        - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    stop_grace_period: 15s
-</file>
-
 <file path="Dockerfile">
 FROM node:22-bookworm-slim
 
@@ -548,6 +494,33 @@ status:
 
 stop:
 	bash scripts/docker-compose.sh down
+</file>
+
+<file path="README-PATCH.txt">
+PATCH — ÉDITEUR VISUEL D’ARÈNE
+
+Contenu à fusionner à la racine du projet :
+- public/arena-editor.html
+- public/js/arena-editor.js
+- public/index.html (lien vers l’éditeur dans le lobby)
+- server/Game.js (prise en charge des symboles D et T + validation des spawns)
+
+Installation :
+1. Fais une sauvegarde de public/index.html et server/Game.js.
+2. Décompresse ce ZIP à la racine du dépôt en autorisant la fusion des dossiers.
+3. Depuis le lobby, clique sur « Ouvrir l’éditeur d’arène ».
+4. Choisis une taille impaire de 5 à 31, puis clique sur les cases pour placer les éléments.
+5. Donne un nom à la carte et clique sur « Copier le bloc ».
+6. Ouvre server/arenas.js et colle le bloc dans l’objet ARENA_TEMPLATES, avec une virgule entre les entrées.
+7. Redémarre le serveur.
+
+Symboles exportés :
+. = vide ; # = mur ; C = coussin ; S = spawn ; D = porte fermée orientée nord ; T = TNT.
+Les spawns deviennent des coussins appartenant aux joueurs au lancement, conformément au comportement existant.
+Les joueurs supplémentaires réutilisent les spawns en boucle si le groupe compte plus de joueurs que la carte n’a de spawns.
+
+Limite volontaire de ce patch :
+L’éditeur exporte une entrée de template prête à coller dans server/arenas.js ; il ne sauvegarde pas les cartes côté serveur et ne les ajoute pas automatiquement au sélecteur du lobby. Pour la lancer, il faut aussi ajouter une option correspondante au select #map-select dans public/index.html (value = nom de la clé).
 </file>
 
 <file path="public/js/collision.js">
@@ -909,6 +882,36 @@ export function computeTntBlastEffect({ grid, players = [], originX, originY, ra
 }
 </file>
 
+<file path=".gitignore">
+node_modules
+*/.env
+.env
+</file>
+
+<file path="compose.yaml">
+services:
+  battle:
+    build: .
+    image: battle:local
+    container_name: battle
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      HOST: ${HOST:-0.0.0.0}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    ports:
+      - "${BATTLE_PORT:-3000}:${PORT:-3000}"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    stop_grace_period: 15s
+</file>
+
 <file path="server/arenas.js">
 export const ARENA_TEMPLATES = {
     classique: [
@@ -965,41 +968,6 @@ export const ARENA_LABELS = {
     couloirs: 'Les couloirs',
     forteresse: 'La forteresse'
 };
-</file>
-
-<file path=".gitignore">
-node_modules
-*/.env
-.env
-</file>
-
-<file path="package.json">
-{
-  "name": "battle",
-  "version": "1.0.0",
-  "description": "",
-  "main": "server/index.js",
-  "type": "module",
-  "scripts": {
-    "test": "node --test",
-    "start": "node server/index.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/lolmile207/battle.git"
-  },
-  "author": "",
-  "license": "ISC",
-  "bugs": {
-    "url": "https://github.com/lolmile207/battle/issues"
-  },
-  "homepage": "https://github.com/lolmile207/battle#readme",
-  "dependencies": {
-    "express": "^5.3.0",
-    "socket.io": "^4.8.4",
-    "tailwindcss": "^4.3.5"
-  }
-}
 </file>
 
 <file path="server/LobbyManager.js">
@@ -1378,6 +1346,35 @@ test('une carte inconnue retombe sur la carte classique', () => {
 });
 </file>
 
+<file path="package.json">
+{
+  "name": "battle",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node server/index.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lolmile207/battle.git"
+  },
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/lolmile207/battle/issues"
+  },
+  "homepage": "https://github.com/lolmile207/battle#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "tailwindcss": "^4.3.5"
+  }
+}
+</file>
+
 <file path="brouillon.txt">
 4 coussins au centre pour gagner
 
@@ -1387,6 +1384,17 @@ empêcher le hard focus
 <file path="server/Game.js">
 import { ARENA_TEMPLATES } from './arenas.js';
 import { computeReachableCells, computeTntBlastEffect, hasLineOfSight as computeLineOfSight, getDoorHitbox as getDoorCollisionBox } from '../public/js/collision.js';
+
+const CONFIG = {
+    initialHp: Number(process.env.INITIAL_HP) || 3,
+    actionsPerTurn: Number(process.env.ACTIONS_PER_TURN) || 3,
+    startCushions: Number(process.env.START_CUSHIONS) || 2,
+    startDoors: Number(process.env.START_DOORS) || 1,
+    startArrows: Number(process.env.START_ARROWS) || 2,
+    startTnt: Number(process.env.START_TNT) || 1,
+    centerWinCushions: Number(process.env.CENTER_WIN_CUSHIONS) || 4,
+    tntDamage: Number(process.env.TNT_DAMAGE) || 2
+};
 
 const REACH_CHECKED_ACTIONS = new Set([
     'PLACE_CUSHION', 'MOVE', 'PLACE_DOOR', 'TOGGLE_DOOR',
@@ -1445,13 +1453,13 @@ export class Game {
                 color: PLAYER_COLORS[index % PLAYER_COLORS.length],
                 x: spawn.x,
                 y: spawn.y,
-                hp: 3,
-                actionsLeft: 3,
+                hp: CONFIG.initialHp,
+                actionsLeft: CONFIG.actionsPerTurn,
                 inventory: {
-                    cushions: 2,
-                    doors: 1,
-                    arrows: 2,
-                    tnt: 1
+                    cushions: CONFIG.startCushions,
+                    doors: CONFIG.startDoors,
+                    arrows: CONFIG.startArrows,
+                    tnt: CONFIG.startTnt
                 }
             };
         });
@@ -1670,7 +1678,7 @@ export class Game {
         const damagedPlayers = [];
         for (const victim of this.players) {
             if (!affectedIds.has(victim.id)) continue;
-            victim.hp = Math.max(0, victim.hp - 2);
+            victim.hp = Math.max(0, victim.hp - CONFIG.tntDamage);
             damagedPlayers.push(`${victim.pseudo} (-2 PV, reste ${victim.hp})`);
         }
 
@@ -1694,8 +1702,8 @@ export class Game {
 
         this.turnNumber++;
         const nextP = this.getCurrentPlayer();
-        nextP.actionsLeft = 3;
-        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (3 actions) ---`);
+        nextP.actionsLeft = CONFIG.actionsPerTurn;
+        this.log(`--- Tour ${this.turnNumber} : ${nextP.pseudo} (${nextP.actionsLeft} actions) ---`);
     }
 
     checkWinCondition() {
@@ -1722,9 +1730,9 @@ export class Game {
                 if (cell.type !== 'cushion' || !cell.ownerId) {
                     continue;
                 }
-                const playerIndex = this.players.findIndex(player => player.id === cell.ownerID);
+                const playerIndex = this.players.findIndex(player => player.id === cell.ownerId);
                 if (playerIndex !== -1) playerControl[playerIndex]++;
-                if (playerControl[playerIndex] >= 4) {
+                if (playerControl[playerIndex] >= CONFIG.centerWinCushions) {
                     this.winner = this.players[playerIndex];
                     this.log(`VICTOIRE DE ${this.winner.pseudo.toUpperCase()} PAR CONTRÔLE DU CENTRE 3x3 !`);
                 }
@@ -1762,9 +1770,12 @@ const thinkSessions = new Map(); // sessionId -> bac à sable privé du joueur
 
 const app = express();
 app.use(express.static('public'));
+app.get('/health', (_req, res) => res.sendStatus(200));
 
 const httpServer = createServer(app);
-const io = new Server(httpServer);
+const io = new Server(httpServer, {
+    cors: { origin: process.env.CORS_ORIGIN || '*' }
+});
 
 io.on('connection', (socket) => {
     const sessionId = socket.handshake.auth?.sessionId;
@@ -1993,7 +2004,12 @@ io.on('connection', (socket) => {
 });
 
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
+
+httpServer.listen(PORT, HOST, () => {
+    console.log(`server démarré sur http://${HOST}:${PORT}`);
+});
 
 httpServer.listen(PORT, () => {
     console.log(`server démarré sur http://localhost:${PORT}`);
@@ -2377,7 +2393,7 @@ function renderGame(state, { sandbox = false } = {}) {
         const prefix = sandbox ? '[THINK] ' : '';
         turnIndicator.textContent = `${prefix}${isMyTurn && !sandbox ? '>>> C\'EST TON TOUR <<<' : `TOUR DE : ${activePlayer?.pseudo ?? '—'}`}`;
     }
-    actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/3`;
+    actionsIndicator.textContent = `Actions : ${activePlayer?.actionsLeft ?? 0}/${nextP.actionsLeft}`;
 
     if (!sandbox) {
         const gameOverPanel = document.getElementById('game-over-panel');

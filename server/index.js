@@ -251,7 +251,3 @@ const HOST = process.env.HOST || '0.0.0.0';
 httpServer.listen(PORT, HOST, () => {
     console.log(`server démarré sur http://${HOST}:${PORT}`);
 });
-
-httpServer.listen(PORT, () => {
-    console.log(`server démarré sur http://localhost:${PORT}`);
-});
