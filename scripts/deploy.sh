@@ -9,6 +9,15 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "Déploiement annulé : le dépôt contient des modifications locales." >&2
+  echo "Sauvegarde-les ou restaure le dépôt avant make deploy." >&2
+  exit 1
+fi
+
+echo "[deploy] Récupération des changements Git..."
+git pull --ff-only
+
 # Si un port personnalisé est fourni au premier déploiement, le conserver
 # pour les appels ultérieurs à `git deploy pull`. Le fichier est ignoré par Git.
 if [[ -n "${BATTLE_PORT:-}" ]]; then
