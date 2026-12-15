@@ -170,7 +170,6 @@ export class Game {
                 if (player.inventory.doors <= 0) return { error: 'Aucune porte en stock.' };
                 if (!targetCell || targetCell.type !== 'empty' || this.getPlayerAt(x, y)) return { error: 'Case invalide.' };
 
-                // Orientation N/S/E/W selon la position relative au joueur
                 const dx = x - player.x;
                 const dy = y - player.y;
                 let facing = 'E';
