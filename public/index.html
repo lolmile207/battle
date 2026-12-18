@@ -5,7 +5,7 @@
     html.dark-mode img,
     html.dark-mode [data-player-badge] { filter: invert(1) hue-rotate(180deg); }
 </style>
-<script type="module" src="/js/theme.js"></script>
+<script type="module" src="./js/theme.js"></script>
 <head>
     <meta charset="UTF-8">
     <title>ARENE.EXE</title>
@@ -17,7 +17,7 @@
     <header class="border-b border-black pb-2 mb-6 flex justify-between items-center">
         <h1 class="font-bold text-lg">ARENE_COUSSINS_PORTES v0.1</h1>
         <div class="flex items-center gap-3">
-            <a href="/arena-editor.html" target="_blank" class="border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">Ouvrir l’éditeur d’arène</a>
+            <a href="./arena-editor.html" target="_blank" class="border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">Ouvrir l’éditeur d’arène</a>
             <button id="btn-theme" type="button" class="border border-black px-2 py-0.5 text-xs hover:bg-black hover:text-white">Nuit</button>
             <span id="header-pseudo" class="text-xs">NON CONNECTÉ</span>
             <button id="btn-logout" class="hidden border border-blxack px-2 py-0.5 text-xs hover:bg-black hover:text-white">Log off</button>
@@ -217,7 +217,7 @@
         </div>
     </dialog>
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script type="module" src="/js/main.js"></script>
+    <script src="./socket.io/socket.io.js"></script>
+    <script type="module" src="./js/main.js"></script>
 </body>
 </html>
